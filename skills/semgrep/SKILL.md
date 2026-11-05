@@ -1,11 +1,11 @@
 ---
 name: semgrep
-description: "Run Semgrep static analysis scans and create custom detection rules. Use when asked to scan code with Semgrep, find security vulnerabilities, write custom YAML rules, or detect specific bug patterns. IMPORTANT: Also use this skill when users ask to 'scan for bugs', 'check code quality', 'find vulnerabilities', 'static analysis', 'lint for security', 'audit this code', or want to enforce coding standards — even if they don't mention Semgrep by name. Semgrep is the right tool for pattern-based code scanning across 30+ languages."
+description: "Run Semgrep static analysis scans, create custom detection rules, and perform rapid variant analysis sweeps across a codebase. Use when asked to scan code with Semgrep, find security vulnerabilities, write custom YAML rules, detect specific bug patterns, or sweep the repo for variants of a newly discovered vulnerability idiom. IMPORTANT: Also use this skill when hunting agents find a vulnerability and want to synthesize a rule to sweep the entire repository for sibling flaws."
 ---
 
-# Semgrep Static Analysis
+# Semgrep Static Analysis & Variant Sweeping
 
-Fast, pattern-based static analysis for security scanning and custom rule creation.
+Fast, pattern-based static analysis for security scanning, custom rule creation, and automated variant analysis (find one → sweep all).
 
 ## In this environment
 
@@ -255,6 +255,39 @@ dangerous(sanitize(user_input))
 | "It matches the vulnerable case" | Matching vulnerabilities is half the job; verify safe cases don't match |
 | "Taint mode is overkill" | For injection vulnerabilities, taint mode gives better precision |
 | "One test case is enough" | Include edge cases: different coding styles, sanitized inputs, safe alternatives |
+
+---
+
+# Part 3: Rapid Variant Sweeping (Find One → Sweep All)
+
+When you discover an authentic vulnerability in a unit (e.g. an unescaped route concatenation, unsafe deserialization, or raw query call), developers frequently copy-paste or repeat that pattern across other controllers and templates. 
+
+Instead of manually reading every file via LLM calls, synthesize an ephemeral Semgrep rule and sweep the codebase in seconds.
+
+## Variant Sweep Workflow
+
+1. **Extract the Micro-Pattern**:
+   Identify the syntactic idiom or custom function call (e.g., `url: "/api/v2/notes/" + $scope.name` in client templates, or `User.findOneAndUpdate(..., req.body)`).
+
+2. **Draft a Minimal Ephemeral Rule** (write to `/work/variant.yaml` or scratch):
+   ```yaml
+   rules:
+     - id: repo-variant-sweep
+       languages: [javascript]
+       message: "Potential variant of confirmed flaw: $SINK"
+       severity: WARNING
+       pattern: url: $BASE + $SCOPE.$PARAM
+   ```
+
+3. **Execute the Fast Scan Across Target Files**:
+   ```bash
+   semgrep --config /work/variant.yaml --metrics off --json file1.js file2.js file3.js | jq -r '.results[] | "\(.path):\(.start.line) \(.extra.message)"'
+   ```
+
+4. **Pass Matches Through the Validator Gate**:
+   > [!IMPORTANT]
+   > **Semgrep matches are candidate signals, NOT confirmed findings.**
+   > Syntactic patterns cannot verify dataflow reachability. Before proposing a match as a finding, always verify that the input is user-controllable and not sanitized or bound to a constant, preserving precision against negative control traps.
 
 ---
 
