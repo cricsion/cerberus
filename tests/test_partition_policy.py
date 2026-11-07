@@ -366,19 +366,6 @@ def test_post_merge_rebalance_fixes_over_budget_misc(monkeypatch):
     assert len(units) >= 4  # 1,000,000 / 250,000
 
 
-def test_legacy_misc_policy_unchanged_when_flag_off():
-    monkeypatch = pytest.MonkeyPatch()
-    monkeypatch.setenv("PARTITION_MISC_CODE_MERGE", "0")
-    try:
-        units = _normalize_units([
-            {"name": "a", "files": ["a.py", "b.py"], "reason": "t"},
-            {"name": "b", "files": ["c.py"], "reason": "t"},
-        ])
-        assert {u["name"] for u in units} == {"a", "misc"}
-    finally:
-        monkeypatch.undo()
-
-
 # --- invariants --------------------------------------------------------------
 
 

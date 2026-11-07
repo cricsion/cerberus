@@ -20,11 +20,10 @@ def test_canonical_repo_is_absolute(repo):
     assert canonical_repo(str(repo)) == repo.resolve()
 
 
-def test_relative_host_absolute_and_virtual_forms(repo):
+def test_relative_and_host_absolute_forms(repo):
     expected = (repo / "src" / "a.py").resolve()
     assert resolve_tool_path("src/a.py", repo) == expected
     assert resolve_tool_path(str(expected), repo) == expected
-    assert resolve_tool_path("/src/a.py", repo) == expected
 
 
 def test_nonexistent_child_is_allowed_for_writes(repo):
@@ -36,13 +35,6 @@ def test_escape_forms_are_denied(repo):
     assert resolve_tool_path("../outside.py", repo) is None
     assert resolve_tool_path(str(repo.parent / "outside.py"), repo) is None
     assert resolve_tool_path("/definitely-not-in-this-repo", repo) is None
-
-
-def test_virtual_path_requires_a_repo_local_target(repo):
-    (repo / "etc").mkdir()
-    (repo / "etc" / "passwd").write_text("repo-local\n")
-    assert resolve_tool_path("/etc/passwd", repo) == (repo / "etc" / "passwd").resolve()
-    assert resolve_tool_path("/etc/hosts", repo) is None
 
 
 def test_symlink_escape_is_denied(repo):
@@ -76,18 +68,12 @@ def test_repo_name_prefix_prefers_the_literal_existing_path(tmp_path):
     assert to_repo_relative("cyber/other.py", root) == "other.py"
 
 
-def test_backend_accepts_host_absolute_and_preserves_shadowing(repo):
+def test_backend_accepts_host_absolute_under_root(repo):
     target = repo / "src" / "a.py"
     backend = RepoLocalBackend(repo_path=repo)
     res = backend.read(str(target))
     assert res.error is None
     assert "x = 1" in (res.file_data or {}).get("content", "")
-
-    (repo / "etc").mkdir()
-    (repo / "etc" / "passwd").write_text("repo-local\n")
-    shadow = backend.read("/etc/passwd")
-    assert shadow.error is None
-    assert "repo-local" in (shadow.file_data or {}).get("content", "")
 
 
 def test_safe_path_accepts_host_absolute_under_target_repo(repo, monkeypatch):

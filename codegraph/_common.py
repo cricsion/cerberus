@@ -426,10 +426,6 @@ class Report:
         self.lines.append(line + (f" (total {total})" if total is not None else ""))
         return self
 
-    def inline_more(self, rest: int, label: str = "") -> str:
-        """Mid-line ``", … +N more label"`` (empty when ``rest <= 0``)."""
-        return f", … +{rest} more {label}" if rest > 0 else ""
-
     def capped(self, rest: int, noun: str, cap: int) -> str:
         """Inline ``"(+N more noun, capped at N)"``."""
         return f" (+{rest} more {noun}, capped at {cap})"

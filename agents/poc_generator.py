@@ -47,7 +47,6 @@ POC_GEN_SYSTEM = block("poc/instructions")
 class PocResultItem(BaseModel):
     finding_id: str = Field(description="ID of the finding")
     proven: bool = Field(default=False, description="Advisory only; proven status is determined by the receipt checks (successes == runs and control_status == passed)")
-    script: str = Field(default="", description="Full script source; preferred fallback when script_path is unset")
     script_path: str = Field(default="", description="Container path where the script was saved, e.g. /work/_shared/poc/<finding_id>/test_repro.py")
     filename: str = Field(default="test_repro.py", description="Script filename (e.g. test_repro.py)")
     command: str = Field(default="", description="Command to execute exploit test (e.g. python3 /work/_shared/poc/<id>/test_repro.py)")
@@ -143,9 +142,6 @@ def _apply_poc_results(batch_findings: list[dict], results_by_id: dict[str, Any]
                        backend: Any) -> dict[str, str]:
     """Attach batch results to findings and return a per-id blocker reason for
     every finding the batch failed to cover (no item, or no repro script).
-
-    A result may carry the script inline (legacy) or reference the container
-    file the agent already wrote (``script_path``, preferred).
     """
     missing: dict[str, str] = {}
     for f in batch_findings:
@@ -154,17 +150,16 @@ def _apply_poc_results(batch_findings: list[dict], results_by_id: dict[str, Any]
         if item is None:
             missing[fid] = "PoC agent result omitted this finding"
             continue
-        script = str(item.script or "").strip()
-        if not script:
-            script = _read_container_script(backend, item.script_path)
+        script_path = str(item.script_path or "").strip()
+        script = _read_container_script(backend, script_path) if script_path else ""
         if not script:
             missing[fid] = ("declared script_path was unreadable in the container"
-                            if str(item.script_path or "").strip()
+                            if script_path
                             else "result returned without a repro script")
             continue
         f["poc"] = {
             "script": script,
-            "script_path": str(item.script_path or "").strip(),
+            "script_path": script_path,
             "observed_output": str(item.observed_output or "")[:2000],
             "filename": item.filename or "test_repro.py",
             "command": item.command or f"python3 /work/_shared/poc/{fid}/test_repro.py",

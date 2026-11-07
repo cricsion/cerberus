@@ -1,15 +1,13 @@
 """One path contract for the scanner.
 
 The canonical repo root is an absolute, resolved path computed once per scan.
-File tools accept three spellings (repo-relative, host-absolute under the root,
-and the legacy virtual leading-slash form), while model output is always a
-repo-relative POSIX path.
+File tools accept two spellings (repo-relative and host-absolute under the root),
+while model output is always a repo-relative POSIX path.
 
 Resolution order (see ``resolve_tool_path``):
 1. absolute and inside the root;
-2. absolute outside the root but shadowing a repo-local target that exists;
-3. relative and inside the root;
-4. denied.
+2. relative and inside the root;
+3. denied.
 
 Symlinks are followed before every containment check, so an in-repo link to
 the host filesystem never becomes a read outside the root.
@@ -58,9 +56,7 @@ def is_within(path: Path, root: Path) -> bool:
 def resolve_tool_path(path: str, repo: str | Path) -> Path | None:
     """Resolve a tool-supplied path under ``repo``; None when it escapes.
 
-    Accepts repo-relative paths, host-absolute paths under the root, and the
-    virtual leading-slash form (``/etc/passwd`` -> ``<repo>/etc/passwd``) when
-    that repo-local target exists.
+    Accepts repo-relative paths and host-absolute paths under the root.
     """
     root = canonical_repo(repo)
     raw = str(path or "").strip().replace("\\", "/")
@@ -71,11 +67,6 @@ def resolve_tool_path(path: str, repo: str | Path) -> Path | None:
         candidate = _resolve(Path(raw))
         if candidate is not None and is_within(candidate, root):
             return candidate
-        # Virtual form: only an existing repo-local counterpart is acceptable
-        # (this preserves confinement for /etc/passwd shadowing).
-        virtual = _resolve(root / raw.lstrip("/"))
-        if virtual is not None and is_within(virtual, root) and _exists(virtual):
-            return virtual
         return None
 
     candidate = _resolve(root / raw)

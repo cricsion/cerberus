@@ -229,22 +229,6 @@ def _keep_tiny_singleton(u: dict, n: int) -> dict:
             "reason": u.get("reason", "")}
 
 
-def _merge_tiny_legacy(units: list[dict]) -> tuple[list[dict], dict | None]:
-    """Legacy policy: singleton units fold into misc except explicit support groups."""
-    misc = next((u for u in units if u["name"] == "misc"), None)
-    big = [u for u in units
-           if (len(u["files"]) >= 2 or u["name"] == "misc"
-               or _support_reason_kind(u.get("reason")) is not None)]
-    for u in units:
-        if (len(u["files"]) < 2 and u["name"] != "misc"
-                and _support_reason_kind(u.get("reason")) is None):
-            if misc is None:
-                misc = {"name": "misc", "files": [], "reason": "merged-tiny-units"}
-                big.append(misc)
-            misc["files"] = sorted(set(misc["files"]) | set(u["files"]))
-    return big, misc
-
-
 def _merge_tiny_policy(units: list[dict], _min: int, edges: dict | None,
                        weight_of: dict[str, int] | None,
                        target: int) -> tuple[list[dict], dict | None]:
@@ -760,13 +744,9 @@ def _normalize_units(units: list[dict], weight_of: dict[str, int] | None = None,
     # (pure structural normalization).
     if weight_of is not None and target > 0:
         units = _balance_units(units, weight_of, target, edges=edges)
-    # 2. Merge tiny units: with misc_code_merge, only non-code units fold into
-    # misc; otherwise every
-    # singleton folds into misc.
-    if part["misc_code_merge"]:
-        big, misc = _merge_tiny_policy(units, _min, edges, weight_of, target)
-    else:
-        big, misc = _merge_tiny_legacy(units)
+    # 2. Merge tiny units: non-code units fold into misc; tiny code units
+    # merge into their most-coupled in-budget unit.
+    big, misc = _merge_tiny_policy(units, _min, edges, weight_of, target)
     # 3. Cap: fold overflow by support category, never into the code catch-all.
     if cap > 0 and len(big) > cap:
         big.sort(key=lambda u: (-len(u["files"]), str(u.get("name", ""))))
