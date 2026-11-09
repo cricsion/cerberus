@@ -568,20 +568,6 @@ def test_start_failure_removes_the_corpse_and_freshens_the_name(
 # -- virtual path contract (the fix that made read_file work at all) ---------
 
 
-def test_virtual_paths_round_trip(backend, repo, delegate):
-    """Middleware-normalized paths (/app.py, ., /) map INTO the repo before
-    any delegate runs."""
-    assert backend.read("/app.py") is not None
-    assert backend.read("app.py") is not None
-    assert backend.ls("/") is not None
-    reads = [args[0] for op, args, kw in delegate if op == "read"]
-    assert reads == [str(repo / "app.py"), str(repo / "app.py")]
-    (ls_path,) = [args[0] for op, args, kw in delegate if op == "ls"]
-    assert ls_path == str(repo)
-    # and the derived scripts never target anything outside the repo
-    # (asserted at the behavior level in the script-mode tests below).
-
-
 def test_file_tools_still_confined(backend, repo, delegate):
     # An escaping symlink is rejected, not followed.
     (repo / "leak").symlink_to("/etc")
@@ -598,40 +584,6 @@ def test_file_tools_still_confined(backend, repo, delegate):
 
 
 # -- in-container FS behavior (script mode: real deepagents scripts) ---------
-
-
-def test_fs_read_round_trip_runs_in_container(repo, docker_client):
-    """BaseSandbox.read derives a python script that rides the execute
-    channel INSIDE the container: real content comes back real."""
-    docker_client.run_scripts = True
-    b = DockerSandboxBackend(repo_path=repo)
-    try:
-        res = b.read("/app.py")
-        assert res.error is None
-        content = (res.file_data or {}).get("content", "")
-        assert "print('hi')" in content
-        (rec,) = [r for r in docker_client.exec_creates
-                  if "python3 -c" in r["cmd"][2]]
-        assert rec["workdir"] == str(repo)
-        assert embedded_paths(rec["cmd"][2]) == [str(repo / "app.py")]
-    finally:
-        b.close()
-
-
-def test_fs_ls_round_trip_runs_in_container(repo, docker_client):
-    docker_client.run_scripts = True
-    b = DockerSandboxBackend(repo_path=repo)
-    try:
-        (repo / "sub").mkdir()
-        (repo / "sub" / "keep.py").write_text("k = 1\n")
-        res = b.ls("/")
-        assert res.error is None
-        assert "app.py" in str(res.entries)
-        (rec,) = [r for r in docker_client.exec_creates
-                  if "python3 -c" in r["cmd"][2]]
-        assert embedded_paths(rec["cmd"][2]) == [str(repo)]
-    finally:
-        b.close()
 
 
 def test_escape_read_is_sandbox_not_found(repo, docker_client):

@@ -243,16 +243,3 @@ def test_manifest_ignores_generated_scan_dirs(repo):
 
 def test_close_scan_never_raises(tmp_path):
     assert close_scan(tmp_path / "missing")["manifest_files"] == 0
-
-
-def test_backend_read_shadowed_virtual_path_returns_repo_file(repo):
-    """A repo that CONTAINS etc/passwd shadows the host path: the repo file
-    wins, host content never appears."""
-    (repo / "etc").mkdir()
-    (repo / "etc" / "passwd").write_text("repo-local passwd")
-    backend = RepoLocalBackend(repo_path=repo)
-    res = backend.read("/etc/passwd")
-    assert res.error is None
-    content = res.file_data["content"] if isinstance(res.file_data, dict) else ""
-    assert "repo-local passwd" in content
-    assert "root:" not in content

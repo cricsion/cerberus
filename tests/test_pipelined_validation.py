@@ -116,7 +116,7 @@ def test_validator_node_appends_remainder_only(monkeypatch):
     monkeypatch.setattr(
         "cerberus.agents.validator.run_validation",
         lambda findings, cfg, md, votes=None, units=None, max_workers=None,
-        repo=None, agent_registry=None: [
+        repo=None, cell_offset=0, agent_registry=None, cascade=None: [
             {**f, "status": "confirmed"} for f in findings])
     already = [_f("old", status="confirmed")]
     out = g.validator_node({"pending": [_f("new")], "verified": already,

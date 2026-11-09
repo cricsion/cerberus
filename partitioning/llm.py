@@ -27,8 +27,7 @@ _logger = logging.getLogger(__name__)
 def _structure_context(repo: str, files: list[str],
                        cands: list[dict] | None = None,
                        threat_md: str = "") -> str:
-    lines = [f"Repository: {repo}", f"Files ({len(files)}):"]
-    lines.extend(f"  {f}" for f in files)
+    lines = [f"Repository: {repo} ({len(files)} files)"]
     if cands:
         lines.append("\nDETERMINISTIC SIGNALS (prefilter, not a partition hint):")
         for c in cands[:40]:
