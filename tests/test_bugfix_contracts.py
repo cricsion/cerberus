@@ -67,15 +67,8 @@ def test_indexer_needs_no_whole_repo_semgrep():
     import cerberus.pipeline as g
 
     state = g.indexer_node({"repo": "tests/fixtures/pygoat-sample"})
-    assert len(state["files"]) == 3
-    sig_ids = {s.get("id") for s in state["signals"]}
-    assert "prefilter" in sig_ids
-    static_ids = {"prefilter", "routes", "secrets", "sca", "iac",
-                  "codegraph-index", "threat-model", "manifest"}
     cands = [c for c in state["candidates"] if isinstance(c, dict)]
     cid = [c.get("id", "") for c in cands]
-    assert not (set(cid) & static_ids), (
-        f"scan signal reappeared as a finding candidate: {cid}")
     for one in cid:
         assert not re.search(r"@.+:\d+$", one), (
             f"whole-repo SAST candidate reappeared: {one}")

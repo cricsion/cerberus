@@ -371,20 +371,6 @@ def test_index_open_but_symbol_unindexed_returns_no_matches(seeded):
 # 3. output-format pins
 # ---------------------------------------------------------------------------
 
-def test_route_line_re_pins_the_db_shape():
-    match = ROUTE_LINE_RE.match("app.py:5: [route] POST /login -> login (app.py:6)")
-    assert match and match.groupdict() == {
-        "route_file": "app.py", "route_line": "5", "url": "POST /login",
-        "handler": "login", "handler_file": "app.py", "handler_line": "6"}
-    # A URL with slashes/braces still parses (non-greedy up to " -> ").
-    braced = ROUTE_LINE_RE.match(
-        "routes.py:12: [route] GET /a/{id} -> show (routes.py:40)")
-    assert braced and braced.group("url") == "GET /a/{id}"
-    # The grep fallback's decorator line is NOT a route line.
-    assert ROUTE_LINE_RE.match(
-        'app.py:5: @app.route("/login", methods=["POST"])') is None
-
-
 def test_callers_line_prefix_and_markers(seeded):
     root, db_path = seeded
     _drop_pending_refs(db_path)
@@ -469,43 +455,6 @@ def test_the_db_first_and_native_tools_are_exported():
     import cerberus.tools.verify as verify
     assert hasattr(verify, "reachability_check")
     assert hasattr(cg, "affected")
-
-
-def test_native_codegraph_tools_execution():
-    """Verify that native CodeGraph tools execute cleanly."""
-    from cerberus.codegraph import native
-
-    # explore
-    res = native.explore("get_config")
-    assert isinstance(res, str)
-
-    # find_path
-    path = native.find_path("get_config", "load_config")
-    assert path is not None
-    assert len(path) >= 2
-
-    # impact
-    imp = native.impact("get_config", depth=2)
-    assert imp["affected_count"] > 0
-
-    # type hierarchy: ancestors and descendants (the 1.6.2 native
-    # getTypeHierarchy() drops descendants because of a shared visited set)
-    th = native.type_hierarchy("_Sections")
-    assert any(n["name"] == "Report" for n in th["nodes"])
-    assert any(e["kind"] == "extends" for e in th["edges"])
-    th = native.type_hierarchy("Report")
-    assert any(n["name"] == "_Sections" for n in th["nodes"])
-    text = cg.type_hierarchy.func("_Sections")
-    assert "Report" in text and "extends" in text
-
-    # circular and dead
-    cd = native.circular_and_dead_code()
-    assert "circular_dependencies" in cd
-    assert "dead_code" in cd
-
-    # build_context
-    ctx = native.build_context("authentication")
-    assert "entryPoints" in ctx or "summary" in ctx
 
 
 def test_import_law_no_new_dependencies():

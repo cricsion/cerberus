@@ -36,3 +36,14 @@ def test_structured_items_still_filters_model_output():
     class _Obj:  # duck-verdict without model_dump
         pass
     assert structured_items({"verdicts": [ROW, "junk", _Obj()]}) == [ROW]
+
+
+def test_structured_items_dumps_pydantic_models():
+    class _Verdict:
+        def model_dump(self):
+            return {"id": "a"}
+
+    class _Parsed:
+        verdicts = [_Verdict()]
+
+    assert structured_items(_Parsed()) == [{"id": "a"}]

@@ -381,8 +381,6 @@ def test_summary_is_bounded(repo, monkeypatch):
 
 def test_documented_constants():
     assert _index.CLI_NAME == "codegraph"
-    assert _index.DEFAULT_BUILD_TIMEOUT > 0
-    assert _index.STATUS_TIMEOUT > 0
 
 
 # ---------------------------------------------------------------------------

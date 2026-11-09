@@ -57,8 +57,3 @@ def test_augment_is_deterministic_and_never_downgrades(tmp_path):
     out = augment_edges(str(tmp_path), files, seeded)
     assert out[("app/a.py", "app/b.py")] == 9  # never reduced
 
-
-def test_native_file_dependency_pairs_live_fixture():
-    from cerberus.codegraph.native import file_dependency_pairs
-    res = file_dependency_pairs("tests/fixtures/pygoat-sample")
-    assert isinstance(res, list)

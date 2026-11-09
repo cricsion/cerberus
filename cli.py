@@ -89,7 +89,8 @@ def cmd_scan(args: argparse.Namespace) -> int:
                          confirm=prompt_confirm if confirm else None,
                          agent_events_path=out / "agents.jsonl",
                          progress=reporter,
-                         cfg=_cfg)
+                         cfg=_cfg,
+                         cascade=getattr(args, "cascade", None))
         scan_elapsed = time.perf_counter() - scan_t0
         findings = state.get("verified", [])
         # CI gate: min-confidence + fail-on severity filter
@@ -442,6 +443,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="comma-separated focus hints, e.g. injection or CWE-89,CWE-78 (narrows hunter scope text only, never drops coverage)")
     s.add_argument("--votes", type=int, default=None,
                    help="verifier votes per finding 1-5 (default 1; majority-or-tie is final)")
+    s.add_argument("--cascade", action="store_true", default=None,
+                   help="enable two-tier cascade verification: Tier 1 screening filter -> Tier 2 deep adversarial re-verification")
     s.add_argument("--agent-log", default="normal", choices=["normal", "quiet"],
                    help="per-agent progress lines (quiet suppresses them; stages/receipt still render)")
     s.set_defaults(func=cmd_scan)

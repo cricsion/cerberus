@@ -6,20 +6,6 @@ from cerberus.schemas import structured_items
 from langchain_core.exceptions import ModelAuthenticationError
 
 
-class _Verdict:
-    def model_dump(self):
-        return {"id": "a"}
-
-
-class _Parsed:
-    verdicts = [_Verdict()]
-
-
-def test_structured_items_handles_pydantic_dicts_and_plain_dicts():
-    assert structured_items({"verdicts": [{"id": "b"}]}) == [{"id": "b"}]
-    assert structured_items(_Parsed()) == [{"id": "a"}]
-
-
 def test_structured_items_never_raises_on_non_iterable_field():
     assert structured_items({"verdicts": 5}) == []
     assert structured_items({"verdicts": None}) == []

@@ -143,6 +143,19 @@ def test_write_html_marks_duplicate_rows(tmp_path):
     assert "duplicate of" not in text          # duplicate row itself is gone
 
 
+def test_write_markdown_marks_duplicate_rows(tmp_path):
+    """Duplicates are omitted from the markdown list; the collapsed duplicate
+    count rides the primary's card as a path:line footnote."""
+    sample = [dict(SAMPLE[0]),                            # id "1" (primary)
+              dict(SAMPLE[1], id="4", duplicate_of="1")]  # duplicate of "1"
+    out = tmp_path / "report.md"
+    write_markdown(sample, out)
+    text = out.read_text(encoding="utf-8")
+    assert "+1 duplicate(s)" in text            # the primary carries the count
+    assert "`xss.py:5`" in text                  # ...with the dupe's location
+    assert "(duplicate of" not in text          # duplicate row itself is gone
+
+
 def test_write_html_suppressed_fp_and_header(tmp_path):
     """SARIF keeps FPs as accepted suppressions; HTML/markdown/JUnit drop them
     and say how many were omitted."""

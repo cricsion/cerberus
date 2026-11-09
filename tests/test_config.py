@@ -66,6 +66,19 @@ def test_concurrency_settings(tmp_path, monkeypatch):
     reset_config()
 
 
+def test_recursion_limit_settings(tmp_path, monkeypatch):
+    """Agent budget: cfg override, env precedence. Expectations are
+    test-supplied — no production literal is pinned."""
+    from cerberus.config import effective_config, get_config, reset_config
+
+    monkeypatch.setenv("RECURSION_LIMIT", "2500")
+    reset_config()
+    assert get_config()["recursion_limit"] == 2500  # env wins over the YAML default
+    assert effective_config({"recursion_limit": 900})["recursion_limit"] == 900
+    monkeypatch.delenv("RECURSION_LIMIT", raising=False)
+    reset_config()
+
+
 def test_effective_config_returns_the_active_cfg_for_empty_or_identical_input():
     from cerberus.config import effective_config, get_config, reset_config
 

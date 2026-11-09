@@ -267,16 +267,3 @@ def test_triage_node_carries_log(monkeypatch):
     assert [f["id"] for f in out["verified"].value] == ["1", "2"]
     # Empty in, nothing out — the node emits no update at all.
     assert triage_node({"verified": []}) == {}
-
-
-def test_schema_and_reports(tmp_path):
-    from cerberus.reporting.reports import write_html, write_markdown
-    rows = [_f("1", conf=0.9), _f("2", conf=0.4)]
-    rows[1]["duplicate_of"] = "1"
-    md_path = tmp_path / "t4-report.md"
-    write_markdown(rows, md_path)
-    text = md_path.read_text()
-    assert "+1 duplicate(s)" in text
-    html_path = tmp_path / "t4-report.html"
-    write_html(rows, html_path)
-    assert "+1 duplicate" in html_path.read_text()

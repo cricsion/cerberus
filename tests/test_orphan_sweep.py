@@ -308,16 +308,18 @@ def test_sweep_orphans_is_silent_when_a_backend_is_absent(monkeypatch):
 # -- the scan-start gate -----------------------------------------------------
 
 
-def test_scan_start_sweeps_and_reports(monkeypatch):
+def test_scan_start_sweeps_and_reports(monkeypatch, capsys):
     from cerberus import pipeline
 
     monkeypatch.setattr("cerberus.config.load_config",
                         lambda: {"sandbox": {"sweep_orphans": 1}})
-    seen: list[list[str]] = []
+    removed: list[str] = ["cerberus-sandbox-run-0123456789ab"]
     monkeypatch.setattr("cerberus.sandbox.sweep_orphans",
-                        lambda: seen.append(["x"]))
+                        lambda: removed)
     pipeline._sweep_orphan_sandboxes()
-    assert seen == [["x"]]
+    err = capsys.readouterr().err
+    assert "reaped 1 sandbox(es)" in err
+    assert "cerberus-sandbox-run-0123456789ab" in err
 
 
 def test_scan_start_respects_the_off_switch(monkeypatch):

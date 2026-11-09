@@ -60,7 +60,6 @@ from .swarm import (
                     persist_threat,
                     update_threat_with_findings,
 )
-from .synthesizer import get_synthesizer_contract
 from .util import (
                     CACHE_DIRNAME,
                     CACHE_HEADER,

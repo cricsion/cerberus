@@ -390,3 +390,56 @@ def test_environment_section_grounds_repo_and_tools():
     # Values are grounded only when the caller supplies them.
     bare = build_batch_task("g", "", [{"id": "1"}])
     assert "/tmp/repo" not in bare
+
+
+def test_cascade_verification_flow(monkeypatch):
+    """Cascade mode runs Tier 1 screening, filters FPs, and promotes survivors to Tier 2."""
+    from cerberus.agents import validator
+
+    calls = []
+
+    def fake_execute_pass(todo, cfg, threat_md="", n_votes=1, units=None,
+                          max_workers=4, repo=None, cell_offset=0,
+                          agent_registry=None, pass_label=""):
+        calls.append({"label": pass_label, "input_len": len(todo), "statuses": [f.get("status") for f in todo]})
+        if "Tier 1" in pass_label:
+            # Tier 1 outputs 1 confirmed, 1 needs-review, 1 fp
+            return [
+                {"id": "f1", "status": "confirmed", "title": "Vuln 1"},
+                {"id": "f2", "status": "needs-review", "title": "Vuln 2"},
+                {"id": "f3", "status": "fp", "title": "Vuln 3"},
+            ]
+        else:
+            # Tier 2 outputs confirmed for all survivors
+            return [
+                {"id": f["id"], "status": "confirmed", "title": f["title"]}
+                for f in todo
+            ]
+
+    from cerberus import config
+    monkeypatch.setattr(validator, "_execute_validation_pass", fake_execute_pass)
+    monkeypatch.setattr(config, "api_key_present", lambda cfg: True)
+    monkeypatch.setattr(validator, "_evidence_gate_findings", lambda findings: findings)
+
+    raw_findings = [
+        {"id": "f1", "title": "Vuln 1"},
+        {"id": "f2", "title": "Vuln 2"},
+        {"id": "f3", "title": "Vuln 3"},
+    ]
+
+    cfg = {"verification": {"cascade": True, "votes": 1, "cell_size": 15}, "concurrency": 2}
+    out = validator.run_validation(raw_findings, cfg, cascade=True)
+
+    # Check that 2 passes occurred
+    assert len(calls) == 2
+    assert "Tier 1" in calls[0]["label"]
+    assert calls[0]["input_len"] == 3
+    assert "Tier 2" in calls[1]["label"]
+    # Only 2 survivors reached Tier 2, and their status was reset to unconfirmed
+    assert calls[1]["input_len"] == 2
+    assert calls[1]["statuses"] == ["unconfirmed", "unconfirmed"]
+
+    # Final output contains the 2 confirmed survivors plus 1 pruned fp
+    statuses = {f["id"]: f["status"] for f in out}
+    assert statuses == {"f1": "confirmed", "f2": "confirmed", "f3": "fp"}
+

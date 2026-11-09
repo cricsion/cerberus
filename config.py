@@ -233,6 +233,7 @@ _BOOL_PATHS: dict[str, bool] = {
     "threat.write_artifact": True,
     "threat.llm_enrich": True,
     "verification.couple_remainders": False,
+    "verification.cascade": False,
 }
 
 

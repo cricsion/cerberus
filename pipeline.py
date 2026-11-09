@@ -711,7 +711,8 @@ def validator_node(state: ScanState, agent_registry: Any = None) -> dict:
         validated = run_validation(
             pending, cfg, state.get("threat_model_md", "") or "",
             state.get("votes_override"), units=units,
-            repo=state.get("repo"), agent_registry=agent_registry)
+            repo=state.get("repo"), agent_registry=agent_registry,
+            cascade=state.get("cascade_override"))
         if agent_registry is not None:
             agent_registry.transition("validator", AgentState.succeeded,
                                       parent_stage="validation")
@@ -1235,6 +1236,7 @@ def run_scan(repo: str, confirm_critical: bool = False,
              agent_events_path: Any = None,
              progress: Any = None,
              cfg: dict | None = None,
+             cascade: bool | None = None,
              ) -> dict[str, Any]:
     global _PROGRESS
 
@@ -1286,6 +1288,8 @@ def run_scan(repo: str, confirm_critical: bool = False,
             state["focus"] = list(focus)
         if votes is not None:
             state["votes_override"] = votes
+        if cascade is not None:
+            state["cascade_override"] = cascade
 
         import time as _stage_time
         stage_timings = {}

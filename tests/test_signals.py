@@ -25,10 +25,11 @@ def test_dot_runs_never_survive():
             f"RUN_ID {rid!r} -> {got!r}"
 
 
-def test_env_dot_run_resolves_to_default_or_flat_name(monkeypatch):
+def test_env_dot_run_resolves_to_the_flat_name(monkeypatch):
     monkeypatch.setenv(RUN_ID_ENV, "..")
-    assert resolve_run_id() in (DEFAULT_RUN_ID, "_", "-") or not resolve_run_id().startswith(".")
-    assert ".." not in resolve_run_id()
+    got = resolve_run_id()
+    assert got == "_", got
+    assert ".." not in got and not got.startswith((".", "-"))
 
 
 def test_sane_ids_survive_intact():

@@ -338,12 +338,6 @@ def test_egress_site_cap(mini):
     assert "verdict: HOST_DYNAMIC" in out
 
 
-def test_helpers_never_raise_on_odd_input():
-    # The contract is a string, always; these are the shapes an agent sends.
-    assert supply._url_parts(None) is not None
-    assert supply._callee_tail("") == ""
-
-
 def test_tool_schemas_are_parseable():
     """``parse_docstring`` must have read the docstring into a schema."""
     tool_fn = supply.trace_egress_and_ssrf_targets

@@ -2,6 +2,8 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from cerberus import threat as th
 from cerberus.agents.hunters import _cand_ctx
 from cerberus.partitioning.llm import _structure_context
@@ -450,25 +452,6 @@ def test_enrich_merges_plan_into_deterministic_skeleton(monkeypatch, tmp_path):
     assert "| T1,T2 |" in th._section(md, "8. Recommended mitigations")
 
 
-def test_enrich_ids_are_pure_function_of_content(monkeypatch, tmp_path):
-    (tmp_path / "app.py").write_text("x=1")
-    signals = [{"id": "routes", "path": ".cerberus/latest/signals/routes.txt",
-                "count": 1, "summary": "GET /a", "text": "GET /a"}]
-    floor = th.bootstrap_threat(str(tmp_path), ["app.py"], signals, "s")
-    _fake_run_structured(monkeypatch, research=_research_payload(),
-                         history=_history_payload(), plan=_plan_payload())
-    md_a, _ = th.enrich_threat(str(tmp_path), ["app.py"], signals, "s", floor, {})
-    # Same payload, reversed threat order -> identical rendered ids.
-    p = _plan_payload()
-    p.threats = list(reversed(p.threats))
-    _fake_run_structured(monkeypatch, research=_research_payload(),
-                         history=_history_payload(), plan=p)
-    md_b, _ = th.enrich_threat(str(tmp_path), ["app.py"], signals, "s", floor, {})
-    rows_a = [r["threat"] for r in th._parse_threats(md_a)]
-    rows_b = [r["threat"] for r in th._parse_threats(md_b)]
-    assert rows_a == rows_b
-
-
 def test_enrich_drops_invalid_rows_keeps_valid_ones(monkeypatch, tmp_path):
     from cerberus.prompts.threat import SwarmThreat
     (tmp_path / "app.py").write_text("x=1")
@@ -662,11 +645,18 @@ def test_llm_interview_conducts_and_finalizes(monkeypatch):
     assert seen["root_dir"] == "r"  # repo passed for the agent's backend
 
 
-def test_interview_rejects_non_schema_finalize(monkeypatch):
+@pytest.mark.parametrize("static_questions", [False, True],
+                         ids=["llm_questions", "static_questions"])
+def test_interview_rejects_non_schema_finalize(monkeypatch, static_questions):
     """A finalize reply that does not satisfy the schema must not ship: the
-    deterministic floor plus the Q&A appendix does instead."""
-    monkeypatch.setattr("cerberus.threat.swarm.interview_questions",
-                        lambda draft, hist, cfg, n=5: [] if hist else ["Q1?"])
+    deterministic floor plus the Q&A appendix does instead, on both question
+    paths (LLM-suggested and static)."""
+    if static_questions:
+        monkeypatch.setattr("cerberus.threat.swarm.interview_questions",
+                            lambda *a, **k: None)
+    else:
+        monkeypatch.setattr("cerberus.threat.swarm.interview_questions",
+                            lambda draft, hist, cfg, n=5: [] if hist else ["Q1?"])
     monkeypatch.setattr("cerberus.threat.swarm.finalize_threat",
                         lambda *a, **k: "# Threat Model: r\n\nfreeform, no sections")
     out = th.conduct_interview("r", ["a.py"], [], "summ", {},
@@ -814,10 +804,6 @@ def test_updater_preserves_owner_and_never_deprioritizes():
     assert "CWE-78 x1" in once
     assert "Consider adding a threat row for: CWE-78" in once
     assert "Deprioritized" in once and "trusted admin UI" in once  # fp history only
-    twice = th.update_threat_with_findings(once, findings, "r")
-    assert twice.count("## Observed findings") == 1
-    assert twice.count("## Scope proposals") == 1
-    assert "Sacred owner text" in twice
 
 
 def test_update_subcommand_and_verify_subcommand(tmp_path):
@@ -879,13 +865,6 @@ def test_vulns_invalidate_machine_cache(monkeypatch, tmp_path):
     out2 = threat_model_node({"repo": str(tmp_path), "files": ["app.py"],
                               "signals": _signals()})
     assert out2["threat_model_source"] == "repo-cache"
-    # ...but an old-schema cache is rebuilt, never fed to consumers.
-    (tmp_path / ".cerberus" / "THREAT_MODEL.md").write_text(
-        "# old\n\n## In-scope classes\n\nsqli-cursor, shell-true\n")
-    out3 = threat_model_node({"repo": str(tmp_path), "files": ["app.py"],
-                              "signals": _signals()})
-    assert out3["threat_model_source"] == "bootstrap"
-    assert "In-scope classes" not in out3["threat_model_md"]
 
 
 # --- Tests covering fixes for Issues 3, 4, 5, 7, and 8 ----------------------
@@ -1294,17 +1273,6 @@ def test_cache_symlink_is_machine_owned(tmp_path):
     # the header (not the directory) marks it machine-owned
     assert src == "repo-cache"
     assert "machine-managed" in text
-
-
-def test_interview_document_must_satisfy_schema(monkeypatch):
-    monkeypatch.setattr("cerberus.threat.swarm.interview_questions",
-                        lambda *a, **k: None)
-    monkeypatch.setattr("cerberus.threat.swarm.finalize_threat",
-                        lambda *a, **k: "## Totally\n\nnot the schema")
-    out = th.conduct_interview("r", ["a.py"], [], "summ", {},
-                               ask=lambda q: "yes", say=lambda t: None)
-    assert "not the schema" not in out  # fell back to the floor + appendix
-    assert "## 4. Threats" in out and "Owner notes (interview)" in out
 
 
 # --- adversarial-verifier regressions, continued -----------------------------

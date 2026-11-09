@@ -63,15 +63,6 @@ CODEGRAPH_TOOL_NAMES: tuple[str, ...] = (
 # explicit scepticism.
 UNCERTAIN_BELOW = 0.6
 
-# The pinned route line:
-#     <route_file>:<route_line>: [route] <url> -> <handler> (<handler_file>:<handler_line>)
-ROUTE_LINE_RE = re.compile(
-    r"^(?P<route_file>.+?):(?P<route_line>\d+): \[route\] "
-    r"(?P<url>.+?) -> (?P<handler>\S+) "
-    r"\((?P<handler_file>.+?):(?P<handler_line>\d+)\)$"
-)
-
-
 def codegraph_tools() -> list:
     """The 9 ``cerberus.codegraph`` tools, in a stable order.
 
@@ -584,7 +575,6 @@ __all__ = [
     "get_routing_manifest",
     "codegraph_tools",
     "CODEGRAPH_TOOL_NAMES",
-    "ROUTE_LINE_RE",
     "UNCERTAIN_BELOW",
     *CODEGRAPH_TOOL_NAMES,
 ]

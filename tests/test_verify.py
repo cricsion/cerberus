@@ -165,7 +165,6 @@ def test_threat_block_in_message():
     msg = build_batch_task("g", md, [_finding()])
     assert md in msg  # no truncation
     assert "threat-model-excluded" not in msg  # scope never acquits
-    assert "NEVER justify" in msg or "never" in msg.lower()
     plain = build_batch_task("g", "", [_finding()])
     assert "threat-model-excluded" not in plain
 

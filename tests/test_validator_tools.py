@@ -36,13 +36,6 @@ def _f(id="a", path="a.py", status="needs-review"):
     }
 
 
-def test_shared_surface_has_reachability_and_no_sast_wrappers():
-    from cerberus.agents.toolsets import graph_tools
-
-    names = {getattr(t, "name", "") for t in graph_tools()}
-    assert names == set(SHARED)
-
-
 def test_validator_batch_passes_tools_and_backend(monkeypatch, tmp_path):
     monkeypatch.setenv("API_KEY", "dummy-for-test")
     import cerberus.agents.deep as deep

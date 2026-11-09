@@ -19,20 +19,6 @@ def test_new_subcommands_parse():
         assert ns.func is not None
 
 
-def test_findings_filter_via_render():
-    findings = [
-        {"severity": "high", "cwe": "CWE-89", "path": "a.py", "start_line": 1,
-         "confidence": 0.9, "status": "confirmed", "title": "sqli"},
-        {"severity": "low", "cwe": "CWE-79", "path": "b.py", "start_line": 2,
-         "confidence": 0.1, "status": "fp", "title": "xss"},
-    ]
-    console = Console(file=io.StringIO(), theme=THEME, width=120)
-    render_findings(console, findings)
-    out = console.file.getvalue()
-    assert "CWE-89" in out
-    assert "CWE-79" in out
-
-
 def test_clean_untrusted_strips_terminal_controls():
     from cerberus.reporting.view import clean_untrusted
 

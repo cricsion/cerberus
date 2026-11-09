@@ -613,13 +613,31 @@ def _reassemble_validation(planned, gated: list[dict],
     return out
 
 
+def _execute_validation_pass(todo: list[dict], cfg: dict, threat_md: str = "",
+                            n_votes: int = 1, units: list[dict] | None = None,
+                            max_workers: int = 4, repo: str | None = None,
+                            cell_offset: int = 0, agent_registry: Any = None,
+                            pass_label: str = "") -> list[dict]:
+    groups = _group_by_unit(todo, units)
+    label_prefix = f"[{pass_label}] " if pass_label else ""
+    _stage_line(f"[validator] {label_prefix}{len(todo)} findings across "
+                f"{len(groups)} partition(s)")
+    _cs = int(cfg["verification"]["cell_size"])
+    planned = _plan_validation_cells(groups, _cs)
+    cell_out = _run_validation_cells(
+        planned, max_workers, cfg=cfg, n_votes=n_votes, threat_md=threat_md,
+        repo=repo, cell_offset=cell_offset, agent_registry=agent_registry)
+    return _reassemble_validation(planned, todo, cell_out)
+
+
 def run_validation(findings: list[dict], cfg: dict, threat_md: str = "",
                    votes: int | None = None,
                    units: list[dict] | None = None,
                    max_workers: int | None = None,
                    repo: str | None = None,
                    cell_offset: int = 0,
-                   agent_registry: Any = None) -> list[dict]:
+                   agent_registry: Any = None,
+                   cascade: bool | None = None) -> list[dict]:
     cfg = effective_config(cfg)
     threat_md = threat_md or ""
     if votes is not None:
@@ -645,14 +663,46 @@ def run_validation(findings: list[dict], cfg: dict, threat_md: str = "",
         _vw = int(max_workers or cfg["concurrency"])
     except Exception:
         _vw = 4
-    groups = _group_by_unit(todo, units)
-    _stage_line(f"[validator] {len(todo)} findings across "
-                f"{len(groups)} partition(s)")
 
-    _cs = int(cfg["verification"]["cell_size"])
-    planned = _plan_validation_cells(groups, _cs)
-    cell_out = _run_validation_cells(
-        planned, _vw, cfg=cfg, n_votes=n_votes, threat_md=threat_md,
-        repo=repo, cell_offset=cell_offset, agent_registry=agent_registry)
-    validated = _reassemble_validation(planned, gated, cell_out)
-    return validated
+    is_cascade = cascade if cascade is not None else bool(cfg.get("verification", {}).get("cascade", False))
+    if not is_cascade:
+        return _execute_validation_pass(
+            todo, cfg=cfg, threat_md=threat_md, n_votes=n_votes,
+            units=units, max_workers=_vw, repo=repo, cell_offset=cell_offset,
+            agent_registry=agent_registry)
+
+    # Two-Tier Cascade Verification
+    _stage_line(f"[validator] Cascade Mode enabled: Tier 1 screening over {len(todo)} findings...")
+    tier1_results = _execute_validation_pass(
+        todo, cfg=cfg, threat_md=threat_md, n_votes=1,
+        units=units, max_workers=_vw, repo=repo, cell_offset=cell_offset,
+        agent_registry=agent_registry, pass_label="Cascade Tier 1")
+
+    survivors = [f for f in tier1_results if str(f.get("status", "")).lower() != "fp"]
+    fps = [f for f in tier1_results if str(f.get("status", "")).lower() == "fp"]
+
+    n_conf = sum(1 for f in survivors if f.get("status") == "confirmed")
+    n_rev = sum(1 for f in survivors if f.get("status") == "needs-review")
+    _stage_line(f"[validator] Cascade Tier 1 complete: {len(survivors)} survivors ({n_conf} confirmed, {n_rev} needs-review), {len(fps)} pruned FPs")
+
+    if not survivors:
+        _stage_line("[validator] Cascade Tier 1: 0 survivors; failing open to Tier 2 with needs-review")
+        survivors = [dict(f, status="needs-review") for f in todo]
+        fps = []
+
+    tier2_candidates = []
+    for s in survivors:
+        c = dict(s)
+        c["status"] = "unconfirmed"
+        tier2_candidates.append(c)
+
+    _stage_line(f"[validator] Cascade Tier 2: deep adversarial re-verification on {len(tier2_candidates)} survivors...")
+    tier2_results = _execute_validation_pass(
+        tier2_candidates, cfg=cfg, threat_md=threat_md, n_votes=n_votes,
+        units=units, max_workers=_vw, repo=repo, cell_offset=cell_offset + len(tier1_results),
+        agent_registry=agent_registry, pass_label="Cascade Tier 2")
+
+    t2_conf = sum(1 for f in tier2_results if f.get("status") == "confirmed")
+    t2_rev = sum(1 for f in tier2_results if f.get("status") == "needs-review")
+    _stage_line(f"[validator] Cascade verification completed: {t2_conf} confirmed, {t2_rev} needs-review, {len(fps)} pruned FPs")
+    return tier2_results + fps

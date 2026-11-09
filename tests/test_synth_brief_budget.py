@@ -3,11 +3,12 @@
 The schema says threats are CLASS-LEVEL, but the brief used to ask for an
 unbounded "generalize every past vuln + STRIDE every entry point" — the ask
 where small models die: prose and lists come back filled while `threats` and
-`mitigations` come back empty. These tests pin what policy allows: the
-code↔code markers the merge code and the rest of the suite split on, and the
-*narrow* retry brief being a tightening of the default one. Prompt wording
-and the row-budget numbers themselves are not pinned (tests must not pin
-prompt text or production constants).
+`mitigations` come back empty. These tests pin what policy allows: the byte
+markers that delimit the three payloads (for the model's eyes — no code
+splits on them; payloads travel as embedded JSON, decoded marker-free by
+tests/test_threat.py), and the *narrow* retry brief being a tightening of
+the default one. Prompt wording and the row-budget numbers themselves are
+not pinned (tests must not pin prompt text or production constants).
 
 No network, no env, no LLM: pure structural assertions on the brief.
 """
@@ -16,14 +17,10 @@ import inspect
 import pytest
 from cerberus.prompts.threat import THREAT_ROW_BUDGET, THREAT_ROW_BUDGET_NARROW, build_synth_task
 
-# Byte-exact markers other code splits on (tests/test_threat.py cuts the
-# research JSON out of the prompt between the first two), plus the
-# code-owned canon label.
+# The code-owned canon label (byte-pinned because it states what the model
+# must never contradict).
 MEASURED_FACTS = ("MEASURED FACTS (code-owned canon — route counts, stack "
                   "hint, detector coverage; never contradict these):")
-RESEARCH_MARKER = ("Research return — surface mapper + asset finder + infra "
-                   "reader:")
-HISTORY_MARKER = "Research return — history miner"
 
 _RESEARCH = '{"entry_points": [], "assets": []}'
 _HISTORY = '{"vulns": []}'
@@ -43,16 +40,10 @@ def test_narrow_brief_is_strictly_tighter():
     assert len(narrow) < len(default)
 
 
-def test_markers_survive_both_variants():
+def test_markers_are_present_in_both_variants():
     for kw in ({}, {"narrow": True}):
         brief = _brief(**kw)
-        for marker in (MEASURED_FACTS, RESEARCH_MARKER, HISTORY_MARKER):
-            assert marker in brief, (marker, kw)
-        # The research JSON is still splittable out of the prompt the way
-        # tests/test_threat.py and the merge code do it.
-        part = brief.split(RESEARCH_MARKER + "\n")[1]
-        between = part.split("\n\n" + HISTORY_MARKER)[0]
-        assert between == _RESEARCH
+        assert MEASURED_FACTS in brief, kw
 
 
 def test_signature_positional_backcompat_and_narrow_keyword_only():

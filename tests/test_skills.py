@@ -76,23 +76,12 @@ def test_no_repo_or_ci_junk_under_skills():
     assert junk == [], junk
 
 
-@pytest.mark.parametrize("name", CORE_SKILLS)
-def test_skill_parses_under_deepagents_metadata(name):
-    """deepagents' own parser must accept it: name == dir name, frontmatter
-    present, description within the documented length cap."""
-    skill_md = SKILLS_ROOT / name / "SKILL.md"
-    meta = _parse_skill_metadata(_read(skill_md), str(skill_md), name)
-    assert meta is not None, name
-    assert meta["name"] == name
-    assert 0 < len(meta["description"]) <= MAX_SKILL_DESCRIPTION_LENGTH
-    assert skill_md.stat().st_size < MAX_SKILL_FILE_SIZE
-
-
 def test_every_shipped_skill_parses_under_deepagents_metadata():
-    """Beyond the pinned ensemble, every top-level skill (everything the
-    SkillsMiddleware indexes at the route root) parses and carries a usable
-    name + description. Nested kit skill docs are vendor reference material,
-    not indexed skills: they only cannot ship junk (see the layout test)."""
+    """Beyond the pinned ensemble (layout test), every top-level skill
+    (everything the SkillsMiddleware indexes at the route root) parses,
+    carries a usable name + description, and fits the documented size cap.
+    Nested kit skill docs are vendor reference material, not indexed
+    skills: they only cannot ship junk (see the layout test)."""
     for skill_dir in _skill_dirs():
         name = skill_dir.name
         skill_md = skill_dir / "SKILL.md"
@@ -100,6 +89,7 @@ def test_every_shipped_skill_parses_under_deepagents_metadata():
         assert meta is not None, name
         assert meta["name"] == name, (name, meta["name"])
         assert 0 < len(meta["description"]) <= MAX_SKILL_DESCRIPTION_LENGTH, name
+        assert skill_md.stat().st_size < MAX_SKILL_FILE_SIZE, name
 
 
 # --- sandbox wiring --------------------------------------------------------
@@ -115,34 +105,22 @@ def _settings():
     return sbx._docker_settings(cfg, tempfile.mkdtemp())
 
 
-def test_settings_carry_rules_dir_only(tmp_path):
-    """Skills ride the agent's route (cerberus/agents/deep.py), not the
-    sandbox image: no skills_dir setting to thread -- or drift."""
+def test_rules_dir_wiring_agrees(tmp_path):
+    """The in-image rules path is code-owned in two places (sandbox settings
+    and the backend); the test pins their AGREEMENT (wiring), not the literal
+    (policy: no hardcoded prod values here). Skills ride the agent's route
+    (cerberus/agents/deep.py), not the sandbox image: no skills_dir setting
+    to thread -- or drift."""
     import cerberus.sandbox.docker_backend as db
 
     settings = _settings()
-    module_backend = db.DockerSandboxBackend(repo_path=tmp_path)
-    try:
-        # The path is code-owned in two places; the test pins their AGREEMENT
-        # (wiring), not the literal (policy: no hardcoded prod values here).
-        assert settings["rules_dir"] == module_backend.rules_dir
-    finally:
-        module_backend.close()
-    assert "skills_dir" not in settings
-
-
-def test_backend_exposes_rules_dir_only(tmp_path, monkeypatch):
-    """A built sandbox backend carries the in-image rules path (the prompt
-    points at it); skills no longer travel as a backend path -- they are
-    served through the agent's skills route."""
-    import cerberus.sandbox.docker_backend as db
-
     backend = db.DockerSandboxBackend(repo_path=tmp_path)
     try:
-        assert backend.rules_dir == _settings()["rules_dir"]
-        assert not hasattr(backend, "skills_dir")
+        assert settings["rules_dir"] == backend.rules_dir
     finally:
         backend.close()
+    assert "skills_dir" not in settings
+    assert not hasattr(db.DockerSandboxBackend, "skills_dir")
 
 
 def test_image_bakes_skills_next_to_rules():

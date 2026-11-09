@@ -19,16 +19,11 @@ DAG: dict[str, frozenset[str]] = {
     "quality": frozenset({"render", "util"}),
     "floor": frozenset({"render", "util"}),
     "assemble": frozenset({"render", "quality", "floor"}),
-    "synthesizer": frozenset(),
     "swarm": frozenset({"util", "render", "floor", "assemble"}),
 }
 
 # harness.* imports that must stay function-local (lazy), per module.
 LAZY_harness_IMPORTS: dict[str, frozenset[str]] = {
-    "synthesizer": frozenset({
-        "cerberus.prompts.contract",
-        "cerberus.prompts.threat",
-    }),
     "swarm": frozenset({
         "cerberus.agents.deep",
         "cerberus.config",

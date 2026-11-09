@@ -31,8 +31,6 @@ from cerberus.sandbox.cli_utils import EXEC_TAG
 from cerberus.sandbox.docker_backend import (
     DockerSandboxBackend,
     RunSandbox,
-    reap_orphans,
-    sweep_orphans,
 )
 from cerberus.sandbox.docker_channel import ExecResult
 from cerberus.sandbox.local_backend import RepoLocalBackend
@@ -133,11 +131,6 @@ def test_backend_is_a_base_sandbox_adapter(backend):
     from cerberus.sandbox.backend_base import SandboxShellBackend
     assert isinstance(backend, BaseSandbox)
     assert isinstance(backend, SandboxShellBackend)
-
-
-def test_local_backend_has_no_shell(repo):
-    assert not isinstance(RepoLocalBackend(repo_path=repo),
-                          SandboxBackendProtocol)
 
 
 def test_execute_accepts_timeout_kw():
@@ -570,35 +563,6 @@ def test_start_failure_removes_the_corpse_and_freshens_the_name(
         assert b.id != corpse
     finally:
         b.close()
-
-
-def test_atexit_reaps_orphans(repo, docker_client):
-    a = resolve_backend({"sandbox": {"backend": "docker"}}, repo)
-    a.execute("ls")  # starts the run's ONE container
-    reap_orphans()
-    assert a._run.started is False
-    assert docker_client.removes == [a.id]
-    close_backend(a)
-
-
-def test_channel_sweep_removes_idle_orphans(repo, docker_client):
-    """The sweep rides the channel's recon: label-filtered listing, the
-    daemon events log for script age, force removal."""
-    stale = "cerberus-sandbox-run-" + "a" * 12
-    docker_client.list_names = [stale, "unrelated-thing"]
-    docker_client.exec_events = [{"Action": "exec_start",
-                                  "time": time.time() - 8 * 3600}]
-    removed = sweep_orphans(idle_seconds=60)
-    # name-pattern filter and idle-age rule: only the stale sandbox goes.
-    assert removed == [stale]
-    assert docker_client.removes == [stale]
-    assert docker_client.list_calls == [{"label": "cerberus.agent.sandbox=run"}]
-    # a container with NO measurable age is never removed.
-    docker_client.removes.clear()
-    docker_client.list_names = ["cerberus-sandbox-run-" + "b" * 12]
-    docker_client.exec_events = []
-    assert sweep_orphans(idle_seconds=60) == []
-    assert docker_client.removes == []
 
 
 # -- virtual path contract (the fix that made read_file work at all) ---------
