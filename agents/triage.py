@@ -134,7 +134,7 @@ def _slim_for_triage(f: dict) -> dict:
         "duplicate_of": f.get("duplicate_of", ""),
         "snippet": _format_snippet(str(f.get("snippet", ""))),
         "taint": taint,
-        "evidence": _capped_view(str(f.get("evidence", "")), 2_000),
+        "evidence": _capped_view(str(f.get("evidence", "")), 400),
     }
 
 

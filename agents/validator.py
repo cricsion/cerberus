@@ -50,6 +50,9 @@ def _merge_verdict(base: dict, data: dict) -> dict:
                   "cwe", "patch_summary", "control_type"):
             if k in data and data[k] not in (None, ""):
                 merged[k] = data[k]
+        conds = data.get("conditions")
+        if isinstance(conds, list) and conds:
+            merged["conditions"] = [str(c) for c in conds]
         if data.get("poc_status"):
             poc_dict = merged.get("poc") if isinstance(merged.get("poc"), dict) else {}
             receipt = poc_dict.get("receipt") if isinstance(poc_dict.get("receipt"), dict) else {}
@@ -229,7 +232,7 @@ def _compact_finding(f: dict) -> dict:
         }
     return {k: d.get(k) for k in (
         "id", "title", "cwe", "severity", "confidence", "path",
-        "start_line", "end_line", "snippet", "taint", "refs",
+        "start_line", "end_line", "snippet", "taint",
         "evidence", "poc", "conditions")}
 
 
@@ -420,6 +423,10 @@ def _classify_group(pair: tuple[str, list[dict], list[int]],
             batch_idx.append(i)
         else:
             direct[i] = g
+    batch_idx.sort(key=lambda k: (
+        str(items[k].get("path", "")).strip().lower().replace("\\", "/"),
+        int(items[k].get("start_line", 0) or 0)
+    ))
     cells = [([batch_idx[k] for k in range(s, min(s + cell_size, len(batch_idx)))],
                [items[batch_idx[k]] for k in range(s, min(s + cell_size, len(batch_idx)))])
              for s in range(0, len(batch_idx), cell_size)]
@@ -464,6 +471,11 @@ def _plan_validation_cells(
             else:
                 direct_items.append((i, g))
 
+        llm_indices.sort(key=lambda idx: (
+            str(items[idx].get("path", "")).strip().lower().replace("\\", "/"),
+            int(items[idx].get("start_line", 0) or 0)
+        ))
+
         n_full = len(llm_indices) // cell_size
         full_cutoff = n_full * cell_size
         unit_llm_indices = llm_indices[:full_cutoff]
@@ -488,6 +500,10 @@ def _plan_validation_cells(
             planned.append((name, unit_items, unit_origins, unit_direct, unit_cells))
 
     if pooled_remainders:
+        pooled_remainders.sort(key=lambda x: (
+            str(x[0].get("path", "")).strip().lower().replace("\\", "/"),
+            int(x[0].get("start_line", 0) or 0)
+        ))
         for s in range(0, len(pooled_remainders), cell_size):
             chunk = pooled_remainders[s : s + cell_size]
             chunk_units = {u for _, _, u in chunk}

@@ -152,11 +152,10 @@ class PocItem(BaseModel):
     receipt: PocReceipt | None = None
 
 
-class Finding(BaseModel):
-    """One candidate finding with all lifecycle stages supported."""
+class HunterFinding(BaseModel):
+    """One candidate finding returned by a discovery hunter."""
     model_config = ConfigDict(extra="allow")
 
-    id: str = Field(default="", description="Stable finding id")
     title: str = Field(default="", description="Short vulnerability title")
     cwe: str = Field(default="", pattern=r"^(CWE-\d{1,7})?$",
                      description="CWE id, e.g. CWE-89, or empty")
@@ -168,12 +167,19 @@ class Finding(BaseModel):
     start_line: int = Field(default=0, ge=0, description="Exact 1-based start line of the sink statement")
     end_line: int = Field(default=0, ge=0, description="Exact 1-based end line of the sink statement")
     snippet: str = Field(default="", description="Exact 1-4 lines containing the sink statement (never paste entire functions)")
+    rationale: str = Field(default="", description="Why this is real: who controls the input, how it reaches the sink, what breaks")
+
+
+class Finding(HunterFinding):
+    """One candidate finding with all lifecycle stages supported."""
+    model_config = ConfigDict(extra="allow")
+
+    id: str = Field(default="", description="Stable finding id")
     taint: Taint = Field(default_factory=Taint,
                          description="Source-to-sink chain")
     refs: list[EvidenceRef] = Field(
         default_factory=list,
         description="Structured file:line citations backing the claim")
-    rationale: str = Field(default="", description="Why this is real: who controls the input, how it reaches the sink, what breaks")
     evidence: str = Field(default="", description="Supporting detail with file:line")
     status: Literal["needs-review", "confirmed", "fp"] = Field(
         default="needs-review", description="Status of finding: needs-review from discovery; confirmed or fp after validation")
@@ -196,8 +202,8 @@ class HunterResult(BaseModel):
 
     model_config = ConfigDict(extra="allow")
 
-    findings: list[Finding] = Field(default_factory=list,
-                                    description="Candidate findings from this pass")
+    findings: list[HunterFinding] = Field(default_factory=list,
+                                          description="Candidate findings from this pass")
 
 
 def structured_items(parsed: object, field: str = "verdicts") -> list[dict]:

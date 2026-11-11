@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 import re
 import sys
 from typing import Any
@@ -58,6 +59,136 @@ def _norm_refs(raw, repo: str | None = None) -> list:
 
 
 _TAINT_PATH_RE = re.compile(r"^([^\s:]+):(\d+)(.*)$")
+_ROUTING_CACHE: dict[str, tuple[list[dict], list[dict]]] = {}
+
+
+def _get_ast_enclosing_symbol(file_path: Path, line: int) -> str:
+    """Extract enclosing function or property name."""
+    try:
+        from cerberus.codegraph import _ts
+        parsed = _ts.parse_file(file_path)
+        if not parsed:
+            return ""
+        tree, src = parsed
+        fn = _ts.enclosing_function(tree, line)
+        if not fn:
+            return ""
+        p = fn.parent
+        if p and p.type in ("pair", "assignment_expression", "variable_declarator"):
+            key = p.child_by_field_name("key") or p.child_by_field_name("left") or p.child_by_field_name("name")
+            if key:
+                return _ts.node_text(key, src).strip()
+        name_node = fn.child_by_field_name("name")
+        if name_node:
+            return _ts.node_text(name_node, src).strip()
+    except Exception:
+        pass
+    return ""
+
+
+def _resolve_deterministic_taint(path: str, line: int, repo: str | None = None) -> dict:
+    """Deterministically map entrypoint route and sink.
+    Leaves empty if unresolvable."""
+    if not path or not line or not repo:
+        return {"source": "", "sink": "", "path": []}
+    try:
+        from cerberus.codegraph import native
+
+        repo_dir = Path(repo).resolve()
+        repo_key = str(repo_dir)
+        cached = _ROUTING_CACHE.get(repo_key)
+        if cached is None:
+            try:
+                manifest_res = native.routing_manifest(repo_key)
+                manifest = manifest_res.get("manifest") if isinstance(manifest_res, dict) else None
+                entries = manifest.get("entries") if isinstance(manifest, dict) else (manifest if isinstance(manifest, list) else [])
+                deps = native.file_dependency_pairs(repo_key)
+                cached = (entries or [], deps or [])
+            except Exception:
+                cached = ([], [])
+            _ROUTING_CACHE[repo_key] = cached
+
+        entries, dep_pairs = cached
+        if not entries:
+            return {"source": "", "sink": "", "path": []}
+
+        norm_path = path.strip().lower().replace("\\", "/").lstrip("./")
+        target_file = repo_dir / norm_path
+
+        # 1. Direct match: finding is inside a route file
+        in_file = [
+            e for e in entries
+            if str(e.get("routeFile") or "").strip().lower().replace("\\", "/").lstrip("./") == norm_path
+        ]
+        if in_file:
+            before = [e for e in in_file if int(e.get("routeLine") or 0) <= line]
+            matched = max(before, key=lambda e: int(e.get("routeLine") or 0)) if before else in_file[0]
+            url = str(matched.get("url") or "")
+            rl = int(matched.get("routeLine") or 1)
+            return {
+                "source": url,
+                "sink": f"{path}:{line}",
+                "path": [f"{norm_path}:{rl}", f"{path}:{line}"] if rl != line else [f"{path}:{line}"],
+            }
+
+        # 2. Controller / Service match: extract AST symbol and find route in caller file
+        sym = _get_ast_enclosing_symbol(target_file, line)
+        caller_files = [
+            str(d.get("source", "")).strip().lower().replace("\\", "/").lstrip("./")
+            for d in dep_pairs
+            if str(d.get("target", "")).strip().lower().replace("\\", "/").lstrip("./") == norm_path
+        ]
+
+        matched = None
+        if sym and caller_files:
+            cf_routes = [
+                e for e in entries
+                if str(e.get("routeFile") or "").strip().lower().replace("\\", "/").lstrip("./") in caller_files
+            ]
+            # A. URL substring match
+            matched = next((e for e in cf_routes if sym.lower() in str(e.get("url", "")).lower()), None)
+            # B. Call site distance match in caller file
+            if not matched:
+                sym_pattern = re.compile(r"\b" + re.escape(sym) + r"\b")
+                best_dist = 9999
+                for cf in caller_files:
+                    cf_file = repo_dir / cf
+                    if not cf_file.is_file():
+                        continue
+                    try:
+                        cf_lines = cf_file.read_text(encoding="utf-8", errors="replace").splitlines()
+                        for l_idx, l_text in enumerate(cf_lines, 1):
+                            if sym_pattern.search(l_text):
+                                for e in cf_routes:
+                                    dist = abs(int(e.get("routeLine") or 0) - l_idx)
+                                    if dist < best_dist:
+                                        best_dist = dist
+                                        matched = e
+                    except Exception:
+                        pass
+
+        # Fallback to first route in caller file if specific symbol didn't match
+        if not matched and caller_files:
+            cf_routes = [
+                e for e in entries
+                if str(e.get("routeFile") or "").strip().lower().replace("\\", "/").lstrip("./") in caller_files
+            ]
+            if cf_routes:
+                matched = cf_routes[0]
+
+        if matched:
+            url = str(matched.get("url") or "")
+            rf = str(matched.get("routeFile") or norm_path)
+            rl = int(matched.get("routeLine") or 1)
+            if url:
+                return {
+                    "source": url,
+                    "sink": f"{path}:{line}",
+                    "path": [f"{rf}:{rl}", f"{path}:{line}"],
+                }
+    except Exception:
+        pass
+    return {"source": "", "sink": "", "path": []}
 
 
 def _norm_taint_path(item: object, repo: str | None = None) -> str:
@@ -75,13 +206,18 @@ def _norm_taint_path(item: object, repo: str | None = None) -> str:
 def _normalize_finding(raw: dict, hunter: str, idx: int, fallback_path: str = "",
                        repo: str | None = None) -> dict:
     d = dict(raw or {})
+    path = str(d.get("path") or fallback_path or "")
+    start_line = safe_int(d.get("start_line"))
     taint = d.get("taint") or {}
     if not isinstance(taint, dict):
         taint = {"source": str(taint), "sink": "", "path": []}
+    if not (taint.get("source") or taint.get("sink")):
+        t_det = _resolve_deterministic_taint(path, start_line, repo)
+        if t_det.get("source") or t_det.get("sink"):
+            taint = t_det
     tpath = taint.get("path") or []
     if not isinstance(tpath, list):
         tpath = [str(tpath)]
-    path = str(d.get("path") or fallback_path or "")
     out = {
         "id": str(d.get("id") or f"{hunter}-{idx}"),
         "title": str(d.get("title") or f"{hunter} suspicious pattern"),
@@ -89,8 +225,8 @@ def _normalize_finding(raw: dict, hunter: str, idx: int, fallback_path: str = ""
         "severity": str(d.get("severity") or "medium"),
         "confidence": d.get("confidence", 0.3),
         "path": to_repo_relative(path, repo) if repo else path,
-        "start_line": safe_int(d.get("start_line")),
-        "end_line": safe_int(d.get("end_line"), safe_int(d.get("start_line"))),
+        "start_line": start_line,
+        "end_line": safe_int(d.get("end_line"), start_line),
         "snippet": str(d.get("snippet") or d.get("evidence") or ""),
         "taint": {
             "source": str(taint.get("source") or ""),

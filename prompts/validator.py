@@ -67,7 +67,7 @@ class VerdictUpdate(BaseModel):
     evidence: str | None = Field(default=None,
                                  description="One-line reason with file:line")
     cwe: str | None = Field(default=None, pattern=r"^CWE-\d{1,7}$",
-                            description="Corrected CWE if any")
+                            description="Corrected, most specific root-cause CWE")
     patch_summary: str | None = Field(default=None,
                                        description="Technical summary of the patch if confirmed")
     snippet: str | None = Field(default=None,
@@ -86,12 +86,9 @@ class VerdictItem(VerdictUpdate):
         description="Named control that acquits this finding: sanitizer "
                     "(input neutralization), auth_check (only an auth gate), "
                     "or none")
-    poc_status: Literal["proven", "refuted", "blocked", "skipped"] | None = Field(
-        default=None, description="Audited PoC status based on mechanical receipt")
-    poc_script: str | None = Field(
-        default=None, description="Repaired in-process reproduction script if the validator repaired a flawed PoC")
-    poc_command: str | None = Field(
-        default=None, description="Repaired test execution command if repaired by the validator")
+    conditions: list[str] = Field(
+        default_factory=list,
+        description="Prerequisite conditions for exploitability (e.g. auth role, config flag, environment)")
 
 
 class VerdictBatch(BaseModel):

@@ -1140,6 +1140,10 @@ def _fan_out_hunters(state: dict, max_workers: int,
         buf = bundles_buf.setdefault(p["_ukey"], {"llm": [], "pt": []})
         buf["llm"].extend(llm_items)
         buf["pt"].extend(passthrough)
+        buf["llm"].sort(key=lambda f: (
+            str(f.get("path", "")).strip().lower().replace("\\", "/") if isinstance(f, dict) else str(f),
+            int(f.get("start_line", 0) or 0) if isinstance(f, dict) else 0,
+        ))
         offset = chunk_offsets.get(p["_ukey"], 0)
         while len(buf["llm"]) >= size:
             chunk = buf["llm"][:size]
