@@ -205,7 +205,7 @@ class ScanReporter:
 
     # -- header --------------------------------------------------------------
 
-    def header(self, repo: Any, cfg: dict | None = None, *, fail_on: str = "high",
+    def header(self, repo: Any, cfg: dict | None = None, *,
                focus: Any = None, vulns: Any = None, votes: Any = None) -> None:
         """Indented key/value header; optional rows only when non-default."""
         cfg = cfg if isinstance(cfg, dict) else {}
@@ -221,7 +221,7 @@ class ScanReporter:
             backend = str(run_cfg["sandbox"].get("backend") or "local").strip().lower()
         except Exception:
             conc, effort, backend = "?", "?", "?"
-        rows.append(("run", f"conc {conc} · effort {effort} · gate {fail_on}"))
+        rows.append(("run", f"conc {conc} · effort {effort}"))
         if backend == "docker":
             rows.append(("sandbox", backend))
         options: list[str] = []
@@ -515,12 +515,10 @@ class ScanReporter:
 
     # -- receipt -------------------------------------------------------------
 
-    def done(self, *, findings: Any, out: Any, fail_on: str = "high",
-             min_confidence: float = 0.6, gated: Any = None,
+    def done(self, *, findings: Any, out: Any,
              elapsed: Any = 0, state: dict | None = None) -> None:
-        """The end receipt: dim label column, values, PASS/FAIL verdict."""
+        """The end receipt: dim label column, values."""
         findings = list(findings or [])
-        gated = list(gated or [])
         state = state if isinstance(state, dict) else {}
         out_path = Path(str(out))
 
@@ -536,7 +534,7 @@ class ScanReporter:
                          overflow="ellipsis")
 
         table.add_row(Text("findings"),
-                      self._severity_text(findings, len(gated)))
+                      self._severity_text(findings))
         duplicates = sum(1 for f in findings if f.get("duplicate_of"))
         if duplicates:
             table.add_row(Text("duplicates"),
@@ -565,21 +563,16 @@ class ScanReporter:
                           Text(clean_untrusted(" · ".join(tools)), style="meta"))
         table.add_row(Text("artifacts"),
                       self._artifacts_text(out_path))
-        table.add_row(Text("gate"), self._gate_text(fail_on, min_confidence,
-                                                    not gated))
         table.add_row(Text("time"), Text(duration_s(elapsed)))
 
         console.print(table)
-        if gated:
-            for line in self._gate_detail_texts(gated[:5]):
-                console.print(line)
         console.print(Rule(style="meta"))
         console.print(self._hint_text(out_path))
         _flush(console)
 
     # -- receipt pieces ------------------------------------------------------
 
-    def _severity_text(self, findings: list[dict], gated: int) -> Any:
+    def _severity_text(self, findings: list[dict]) -> Any:
         counts = _severity_counts(findings)
         if not findings:
             return Text("✓ no findings", style="empty")
@@ -595,8 +588,6 @@ class ScanReporter:
             first = False
         if first:
             text.append("0 findings", style="meta")
-        if gated:
-            text.append(f"  ({gated} gated)", style="meta")
         return text
 
     def _artifacts_text(self, out_path: Path) -> Any:
@@ -614,35 +605,6 @@ class ScanReporter:
                 text.append(label, style=Style(dim=True, link=_file_url(abs_file)))
         return text
 
-    def _gate_text(self, fail_on: str, min_confidence: float,
-                   passed: bool) -> Any:
-        text = Text()
-        text.append(f"fail-on={clean_untrusted(fail_on)} · min-conf "
-                    f"{_fmt_conf(min_confidence)}", style="meta")
-        text.append("  ")
-        if passed:
-            text.append("✓ PASS", style="gate.pass")
-        else:
-            text.append("✗ FAIL", style="gate.fail")
-        return text
-
-    def _gate_detail_texts(self, gated: list[dict]) -> list[Any]:
-        lines = []
-        for finding in gated:
-            sev = str(finding.get("severity") or "info").strip().lower()
-            cwe = clean_untrusted(finding.get("cwe") or "?")
-            location = clean_untrusted(
-                f"{finding.get('path', '?')}:{finding.get('start_line', '?')}")
-            title = clean_untrusted(finding.get("title") or "")
-            line = Text()
-            line.append("✗ ", style="err")
-            line.append(f"{sev} ", style=SEVERITY_STYLE.get(sev, ""))
-            line.append(f"{cwe} {location}")
-            if title:
-                line.append(" " + title)
-            lines.append(line)
-        return lines
-
     def _hint_text(self, out_path: Path) -> Any:
         raw = clean_untrusted(str(out_path))
         abs_html = (out_path / "report.html").resolve()
@@ -657,13 +619,6 @@ class ScanReporter:
 
 def _file_url(path: Path) -> str:
     return "file://" + quote(str(path.resolve()), safe="/:")
-
-
-def _fmt_conf(value: Any) -> str:
-    try:
-        return f"{float(value):g}"
-    except (TypeError, ValueError):
-        return str(value)
 
 
 def _is_file(path: Path) -> bool:
@@ -693,45 +648,11 @@ def build_reporter(no_color: bool = False,
     return ScanReporter(no_color=no_color, agent_log=agent_log)
 
 
-def render_confirmation(console: Any, payload: dict, *, limit: int = 20) -> None:
-    """Compact findings table for the human-review prompt."""
-    findings = payload.get("findings") if isinstance(payload, dict) else None
-    findings = list(findings or [])[:limit]
-    console.print(Text("HUMAN REVIEW REQUIRED (confirmed critical/high)",
-                       style="warn"))
-    if not findings:
-        console.print(Text("(no finding rows in payload)", style="meta"))
-        return
-    table = Table(box=None, show_header=True, pad_edge=False)
-    table.add_column("Sev", no_wrap=True)
-    table.add_column("CWE", no_wrap=True)
-    table.add_column("Location", overflow="fold")
-    table.add_column("Conf", justify="right", no_wrap=True)
-    table.add_column("Title", overflow="fold")
-    for finding in findings:
-        sev = str(finding.get("severity") or "medium").strip().lower()
-        try:
-            confidence = f"{float(finding.get('confidence', 0) or 0):.2f}"
-        except (TypeError, ValueError):
-            confidence = "?"
-        table.add_row(
-            Text(clean_untrusted(sev.upper()),
-                 style=SEVERITY_STYLE.get(sev, "")),
-            Text(clean_untrusted(finding.get("cwe") or "?")),
-            Text(clean_untrusted(
-                f"{finding.get('path', '?')}:{finding.get('start_line', '?')}")),
-            Text(confidence),
-            Text(clean_untrusted(finding.get("title") or "")),
-        )
-    console.print(table)
-
-
 __all__ = [
     "AGENT_WIDTH",
     "STAGE_WIDTH",
     "ScanReporter",
     "build_reporter",
     "duration_s",
-    "render_confirmation",
     "short_path",
 ]

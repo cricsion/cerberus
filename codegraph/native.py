@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import shlex
 import shutil
 import subprocess
 from pathlib import Path
@@ -52,12 +53,37 @@ def _resolve_repo(repo: str | Path | None = None) -> str:
 
 
 def _run_node_runner(cmd: str, repo: str, *args: str, timeout: int = 30) -> dict:
-    node = shutil.which("node")
-    if not node:
-        return {"error": "NODE_NOT_FOUND"}
     repo_path = _resolve_repo(repo)
     if not (Path(repo_path) / ".codegraph").is_dir():
         return {"error": "NOT_INITIALIZED"}
+
+    from cerberus.sandbox.system_exec import sandbox_lane, system_execute
+
+    if sandbox_lane() == "docker" and getattr(subprocess.run, "__module__", "") == "subprocess":
+        runner_code = _RUNNER_PATH.read_text(encoding="utf-8")
+        escaped_args = " ".join(shlex.quote(str(a)) for a in args)
+        sh_cmd = f"node - {shlex.quote(cmd)} {shlex.quote(repo_path)} {escaped_args} << 'EOF'\n{runner_code}\nEOF"
+        res = system_execute(repo_path, sh_cmd, timeout=timeout, env=_clean_env())
+        if res.error:
+            return {"error": res.error}
+        if res.exit_code != 0:
+            return {"error": res.stderr.strip() or f"EXIT_{res.exit_code}"}
+        stdout = res.stdout.strip()
+        for line in stdout.splitlines():
+            line_str = line.strip()
+            if line_str.startswith("{") and line_str.endswith("}"):
+                try:
+                    return json.loads(line_str)
+                except Exception:
+                    pass
+        try:
+            return json.loads(stdout)
+        except Exception:
+            return {"error": stdout}
+
+    node = shutil.which("node")
+    if not node:
+        return {"error": "NODE_NOT_FOUND"}
 
     full_cmd = [node, str(_RUNNER_PATH), cmd, repo_path, *args]
     try:
@@ -87,9 +113,23 @@ def _run_node_runner(cmd: str, repo: str, *args: str, timeout: int = 30) -> dict
 
 def explore(query: str, repo: str | None = None, max_files: int = 5, timeout: int = 30) -> str:
     """1-shot exploration: relevant symbols' source + call paths + blast radius."""
-    codegraph_bin = shutil.which("codegraph")
     repo_path = _resolve_repo(repo)
-    if not codegraph_bin or not (Path(repo_path) / ".codegraph").is_dir():
+    if not (Path(repo_path) / ".codegraph").is_dir():
+        return f"(codegraph index unavailable for query: {query})"
+
+    from cerberus.sandbox.system_exec import sandbox_lane, system_shell
+
+    if sandbox_lane() == "docker" and getattr(subprocess.run, "__module__", "") == "subprocess":
+        cmd = ["codegraph", "explore", "-p", repo_path, "--max-files", str(max_files), query]
+        res = system_shell(cmd, repo=repo_path, timeout=timeout, env=_clean_env())
+        if res.error:
+            return f"(codegraph explore error: {res.error})"
+        if res.exit_code != 0:
+            return f"(codegraph explore failed: {res.stderr.strip() or res.stdout.strip()})"
+        return res.stdout.strip()
+
+    codegraph_bin = shutil.which("codegraph")
+    if not codegraph_bin:
         return f"(codegraph index unavailable for query: {query})"
 
     cmd = [codegraph_bin, "explore", "-p", repo_path, "--max-files", str(max_files), query]

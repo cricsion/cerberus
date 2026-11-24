@@ -60,6 +60,9 @@ SCAN_ENV = {
 
 def _cli_path() -> str | None:
     """Absolute path to the CLI, or None when the image/host has none."""
+    from cerberus.sandbox.system_exec import sandbox_lane
+    if sandbox_lane() == "docker":
+        return CLI_NAME
     return shutil.which(CLI_NAME)
 
 
@@ -72,11 +75,20 @@ def _scan_env() -> dict[str, str]:
     return env
 
 
-def _run(cli: str, args: list[str], timeout: int) -> tuple[int, str, str]:
+def _run(cli: str, args: list[str], timeout: int, repo: str | None = None) -> tuple[int, str, str]:
     """Run the CLI once: ``(returncode, stdout, stderr)``, never raising.
 
     ``-1`` marks an infra failure, treated like a non-zero exit by callers.
     """
+    from cerberus.sandbox.system_exec import sandbox_lane, system_shell
+
+    if sandbox_lane() == "docker" and getattr(subprocess.run, "__module__", "") == "subprocess":
+        res = system_shell([cli, *args], repo=repo, timeout=timeout, env=_scan_env())
+        if res.error:
+            logger.warning("codegraph %s system_shell error: %s", " ".join(args), res.error)
+            return -1, "", res.error
+        return res.exit_code or 0, res.stdout or "", res.stderr or ""
+
     try:
         proc = subprocess.run([cli, *args], capture_output=True, text=True,
                               errors="replace", timeout=timeout, env=_scan_env())
@@ -182,7 +194,7 @@ def index_status(root: str = ".") -> dict:
     cli = _cli_path()
     if cli is None:
         return {}
-    _rc, out, _err = _run(cli, ["status", "-j", str(root_path)], STATUS_TIMEOUT)
+    _rc, out, _err = _run(cli, ["status", "-j", str(root_path)], STATUS_TIMEOUT, repo=str(root_path))
     payload = _parse_payload(out)
     if payload is None:
         return {}
@@ -242,8 +254,8 @@ def _index_build(root: str, timeout: int) -> str:
                     "back to grep)", root_path)
         return ""
 
-    _run(cli, ["init", "-y", str(root_path)], timeout)
-    _run(cli, ["sync", "-q", str(root_path)], timeout)
+    _run(cli, ["init", "-y", str(root_path)], timeout, repo=str(root_path))
+    _run(cli, ["sync", "-q", str(root_path)], timeout, repo=str(root_path))
     payload = index_status(root)
     if _gate_ok(payload, cg_dir, db_path):
         return str(db_path)

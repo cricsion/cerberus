@@ -115,3 +115,27 @@ def test_cmd_threat_model_attaches_signal_paths(tmp_path, monkeypatch, capsys):
     assert ".cerberus/" in md and "signals/" in md
     # the doc it reads is unchanged (attachment is idempotent by marker)
     assert md.count("stored scan signals:") == 1
+
+
+def test_cmd_runs_lists_metadata(tmp_path, capsys):
+    from cerberus.cli import cmd_runs
+    import argparse
+
+    runs_dir = tmp_path / "runs"
+    runs_dir.mkdir()
+    run1 = runs_dir / "run-001"
+    run1.mkdir()
+    (run1 / "scan_meta.json").write_text(json.dumps({
+        "repo": "/path/to/myrepo",
+        "files": 42,
+        "findings": 3,
+        "status_mix": "2 confirmed, 1 needs-review",
+    }), encoding="utf-8")
+
+    ns = argparse.Namespace(runs_dir=str(runs_dir), limit=10)
+    rc = cmd_runs(ns)
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "run-001" in out
+    assert "42" in out
+    assert "2 confirmed, 1 needs-review" in out

@@ -51,17 +51,6 @@ def test_prefilter_no_invalid_regex():
         assert "ERROR: bad regex" not in out, root
 
 
-def test_template_reflect_candidates(tmp_path, monkeypatch):
-    monkeypatch.setenv("TARGET_REPO", str(tmp_path))
-    from cerberus.tools.sast import template_reflect_candidates
-    (tmp_path / "f.html").write_text('<form action="/x">{{ name }}</form>')
-    (tmp_path / "plain.html").write_text('<h1>static</h1>')
-    out = template_reflect_candidates(str(tmp_path))
-    assert len(out) == 1
-    assert out[0]["cwe"] == "CWE-79" and out[0]["status"] == "needs-review"
-    assert out[0]["path"].endswith("f.html")
-
-
 # (A custom-rule claim reaching the LLM is asserted end-to-end in
 # test_verify.py::test_custom_rule_faces_llm.)
 

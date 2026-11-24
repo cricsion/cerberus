@@ -348,18 +348,45 @@ def enrich_threat(repo: str, files: list[str], signals: list[dict],
                   summary: str, draft: str, cfg: dict,
                   vulns: list[dict] | None = None,
                   vulns_path: str = "",
-                  measured_facts: str = "") -> tuple[str, dict]:
+                  measured_facts: str = "",
+                  agent_registry: Any = None) -> tuple[str, dict]:
     meta: dict[str, Any] = {"agents": {}}
     try:
         research: dict = {}
         history: dict = {}
+
+        try:
+            from cerberus.config import effective_config
+            _conc = int(effective_config(cfg or {}).get("concurrency", 2))
+        except Exception:
+            _conc = int((cfg or {}).get("concurrency") or 2)
+        max_workers = min(2, max(1, _conc))
+
+        def _exec_worker(role_name: str, fn: Any, *args: Any) -> tuple[dict, str]:
+            aid = f"threat:{role_name}"
+            if agent_registry is not None:
+                try:
+                    agent_registry.transition(aid, "running", parent_stage="threat_model")
+                except Exception:
+                    pass
+            payload, status = fn(*args)
+            if agent_registry is not None:
+                try:
+                    st = "succeeded" if status == "ok" else "failed"
+                    agent_registry.transition(aid, st, parent_stage="threat_model",
+                                              error=status if status != "ok" else None)
+                except Exception:
+                    pass
+            return payload, status
+
         from concurrent.futures import ThreadPoolExecutor
-        with ThreadPoolExecutor(max_workers=2) as ex:
+
+        with ThreadPoolExecutor(max_workers=max_workers) as ex:
             futs = {
-                "researcher": ex.submit(_swarm_research, repo, files,
-                                        draft or "", cfg or {}),
-                "historian": ex.submit(_swarm_history, repo, draft or "",
-                                       cfg or {}, vulns),
+                "researcher": ex.submit(_exec_worker, "researcher", _swarm_research,
+                                        repo, files, draft or "", cfg or {}),
+                "historian": ex.submit(_exec_worker, "historian", _swarm_history,
+                                       repo, draft or "", cfg or {}, vulns),
             }
             for name, fut in futs.items():
                 payload, status = fut.result()
@@ -369,15 +396,30 @@ def enrich_threat(repo: str, files: list[str], signals: list[dict],
                         research = payload
                     else:
                         history = payload
+
         if not research and not history:
             # Empty context agents are not the swarm being unreachable; skip planning only when no call was possible.
             reachable = any(s.startswith("failed (") is False
                             for s in meta["agents"].values())
             if not reachable:
                 meta["error"] = "swarm unreachable"
+                if agent_registry is not None:
+                    try:
+                        agent_registry.transition("threat:synthesizer", "failed",
+                                                  parent_stage="threat_model",
+                                                  error="swarm unreachable")
+                    except Exception:
+                        pass
                 return "", meta
+
         blocks = _measured_blocks(repo, files, signals, summary or "",
                                   vulns)
+        if agent_registry is not None:
+            try:
+                agent_registry.transition("threat:synthesizer", "running", parent_stage="threat_model")
+            except Exception:
+                pass
+
         plan = _swarm_plan(repo, draft or "", research, history, cfg or {},
                            measured_facts or blocks.get("context_facts", ""))
         def _judgment(p: dict) -> int:
@@ -399,9 +441,24 @@ def enrich_threat(repo: str, files: list[str], signals: list[dict],
                 meta["judgment_empty"] = True
             if not (plan.get("mitigations") or []):
                 meta["mitigations_empty"] = True
+
         if not plan:
             meta["error"] = "planner produced no structured payload"
+            if agent_registry is not None:
+                try:
+                    agent_registry.transition("threat:synthesizer", "failed",
+                                              parent_stage="threat_model",
+                                              error=meta["error"])
+                except Exception:
+                    pass
             return "", meta
+
+        if agent_registry is not None:
+            try:
+                agent_registry.transition("threat:synthesizer", "succeeded", parent_stage="threat_model")
+            except Exception:
+                pass
+
         md, merge_meta = _merge_plan(repo, blocks, plan, vulns, vulns_path,
                                      draft or "")
         failures = validate_threat_md(md)
@@ -413,6 +470,15 @@ def enrich_threat(repo: str, files: list[str], signals: list[dict],
         return md.strip() + "\n", meta
     except Exception as e:
         from cerberus.agents.deep import is_fatal_error
+
+        if agent_registry is not None:
+            try:
+                for _r in ("threat:researcher", "threat:historian", "threat:synthesizer"):
+                    _h = agent_registry.get(_r)
+                    if _h is None or not getattr(_h.state, "terminal", False):
+                        agent_registry.transition(_r, "failed", parent_stage="threat_model", error=str(e))
+            except Exception:
+                pass
 
         if is_fatal_error(e):
             raise

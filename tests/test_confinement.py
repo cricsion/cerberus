@@ -74,10 +74,6 @@ def test_sast_children_do_not_inherit_secrets(repo, monkeypatch):
     assert any(l.startswith("PATH=") for l in out["stdout"].splitlines())
 
 
-def test_template_candidates_refuse_escapes(repo):
-    assert S.template_reflect_candidates("/etc") == []
-
-
 # --- backend ----------------------------------------------------------
 
 @pytest.mark.parametrize("path", ESCAPES)

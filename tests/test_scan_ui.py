@@ -56,10 +56,9 @@ def test_cmd_scan_recovers_config_before_building_reporter(tmp_path, monkeypatch
     monkeypatch.setattr(manifest, "close_scan", lambda *_a: {})
     monkeypatch.setattr(sandbox, "shutdown_run_sandbox", lambda: None)
     args = Namespace(
-        out=str(tmp_path / "out"), confirm_critical=False,
+        out=str(tmp_path / "out"),
         repo=str(tmp_path), agent_log="quiet", no_color=True,
         threat_model=None, focus=None, votes=None, vulns=None,
-        fail_on="high", min_confidence=0.0,
     )
 
     with pytest.raises(RuntimeError, match="stop after setup"):
@@ -125,7 +124,7 @@ def test_agent_line_running_shows_pass_message():
 
 
 def test_agent_line_hunter_succeeded_folds_in_pass_counts():
-    reporter = _reporter()
+    reporter = _reporter(tty=False, width=120)
     reporter.on_event(_event("hunter:u", "hunter", "succeeded",
                              progress={"findings_produced": 2},
                              message="completed · 3 pass(es) · early-stop",
@@ -418,7 +417,7 @@ def test_header_echoes_only_non_default_rows():
 
     echoed = _reporter(tty=False)
     echoed.header("repo", {"sandbox": {"backend": "docker"}},
-                  fail_on="critical", focus="injection",
+                  focus="injection",
                   vulns="cve.txt", votes=3)
     output = echoed._err.file.getvalue()
     assert "sandbox" in output and "docker" in output
@@ -426,7 +425,6 @@ def test_header_echoes_only_non_default_rows():
     assert "focus injection" in output
     assert "vulns cve.txt" in output
     assert "votes 3" in output
-    assert "gate critical" in output
 
 
 def test_build_reporter_always_constructs():
@@ -449,12 +447,10 @@ FINDINGS = [
 
 def test_receipt_pass_variant():
     reporter = _reporter()
-    reporter.done(findings=FINDINGS, out="runs/dvna", fail_on="high",
-                  min_confidence=0.6, gated=[], elapsed=512,
+    reporter.done(findings=FINDINGS, out="runs/dvna", elapsed=512,
                   state={"tools_used": ["semgrep"], "threat_quality": {"score": 72},
                          "threat_model_source": "summary"})
     output = reporter._out.file.getvalue()
-    assert "✓ PASS" in output
     assert "2 critical" not in output
     assert "1 critical" in output and "1 high" in output
     assert "72/100 · source=summary" in output
@@ -463,24 +459,21 @@ def test_receipt_pass_variant():
     assert "cerberus inspect runs/dvna" in output
 
 
-def test_receipt_fail_variant_includes_gate_detail():
+def test_receipt_renders_findings():
     reporter = _reporter()
-    reporter.done(findings=FINDINGS, out="runs/dvna", fail_on="high",
-                  min_confidence=0.6, gated=FINDINGS, elapsed=90)
+    reporter.done(findings=FINDINGS, out="runs/dvna", elapsed=90)
     output = reporter._out.file.getvalue()
-    assert "✗ FAIL" in output
-    assert "(2 gated)" in output
-    assert "CWE-89 api/login.py:42 SQLi via sort param" in output
-    assert "CWE-79 web/x.py:7 XSS [evil]" in output
+    assert "1 critical" in output and "1 high" in output
+    assert "1m30s" in output
+    assert "runs/dvna" in output
 
 
 def test_receipt_zero_findings_and_plain_no_escapes():
     reporter = _reporter(tty=False)
-    reporter.done(findings=[], out="runs/dvna", gated=[], elapsed=1)
+    reporter.done(findings=[], out="runs/dvna", elapsed=1)
     output = reporter._out.file.getvalue()
     assert "\x1b" not in output
     assert "✓ no findings" in output
-    assert "PASS" in output
 
 
 # -- pipeline hook -----------------------------------------------------------

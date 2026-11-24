@@ -149,30 +149,6 @@ def _hot(fid, status="confirmed", severity="high"):
     return f
 
 
-def test_confirm_step_approved_changes_nothing():
-    asked = []
-    state = {"verified": [_hot("a"), _f("b")]}
-    out = g.confirm_critical_step(state, lambda p: asked.append(p) or True)
-    assert out == {}
-    assert [f["id"] for f in asked[0]["findings"]] == ["a"]
-
-
-def test_confirm_step_does_not_demote_hot_findings():
-    state = {"verified": [_hot("a"), _hot("m", severity="medium"), _hot("c", status="fp")]}
-    out = g.confirm_critical_step(state, lambda p: False)
-    assert out == {}
-
-    out_none = g.confirm_critical_step(state, None)
-    assert out_none == {}
-
-
-def test_confirm_step_silent_when_nothing_hot():
-    called = []
-    out = g.confirm_critical_step({"verified": [_f("a")]},
-                                  lambda p: called.append(p) or True)
-    assert out == {} and not called
-
-
 def test_apply_update_channel_semantics():
     st = {"candidates": [{"id": "c0"}], "verified": [_f("a")]}
     g.apply_update(st, {"candidates": [{"id": "c1"}], "tools_used": ["x"],
@@ -249,14 +225,11 @@ def test_run_scan_stage_order_and_confirm_between_validation_and_triage(monkeypa
     monkeypatch.setattr(g, "triage_node", stage("triage"))
     monkeypatch.setattr(g, "threat_update_node", stage("threat_update"))
     monkeypatch.setattr(g, "scorer_node", stage("scorer"))
-    asked = []
-    out = g.run_scan("repo", confirm_critical=True,
-                     cfg={"hunter": {"reruns": 0}},
-                     confirm=lambda p: (order.append("confirm") or asked.append(p) or False))
+    out = g.run_scan("repo", cfg={"hunter": {"reruns": 0}})
     assert order == ["indexer", "threat_model", "hunters", "worker", "system_pass",
-                     "aggregator", "validator", "confirm", "triage",
+                     "aggregator", "validator", "triage",
                      "threat_update", "scorer"]
-    assert out["verified"][0]["status"] == "confirmed"  # preserved, not demoted
+    assert out["verified"][0]["status"] == "confirmed"
 
 
 def test_run_scan_skips_fanout_without_payloads(monkeypatch):

@@ -9,31 +9,11 @@ import sys
 import time
 from pathlib import Path
 
-from cerberus.schemas import safe_float
-
 logger = logging.getLogger(__name__)
 
 
-def prompt_confirm(payload: dict) -> bool:
-    """Show confirmed critical/high findings, ask on stdin; EOF (non-interactive
-    run) counts as a decline. Single read, prompt-level "[y/N]" hint: empty
-    input declines, junk declines; rich's Confirm.ask was probed and REJECTED
-    — it re-prompts on "yes"/<Enter>, breaking this gate's convention."""
-    from cerberus.reporting.ui import render_confirmation
-    from cerberus.reporting.view import make_console
-
-    console = make_console()
-    render_confirmation(console, payload if isinstance(payload, dict) else {})
-    try:
-        ans = console.input("Proceed with these as confirmed? [y/N] ",
-                            markup=False).strip().lower()
-    except EOFError:
-        ans = "n"
-    return ans in ("y", "yes")
-
-
 def cmd_scan(args: argparse.Namespace) -> int:
-    from cerberus.pipeline import SEVERITY_ORDER, run_scan
+    from cerberus.pipeline import run_scan
     from cerberus.reporting.reports import (
         write_html,
         write_json,
@@ -50,7 +30,6 @@ def cmd_scan(args: argparse.Namespace) -> int:
         return 1
     run_id = os.environ.get("RUN_ID") or out.name or "latest"
     os.environ["RUN_ID"] = run_id
-    confirm = bool(args.confirm_critical)
     # Manifest: record target tree at scan start, compare at teardown.
     from cerberus.paths import canonical_repo
     from cerberus.sandbox import shutdown_run_sandbox
@@ -71,7 +50,6 @@ def cmd_scan(args: argparse.Namespace) -> int:
     reporter = build_reporter(no_color=no_color, agent_log=agent_log)
     try:
         reporter.header(repo, _cfg,
-                        fail_on=getattr(args, "fail_on", "high"),
                         focus=getattr(args, "focus", None),
                         vulns=getattr(args, "vulns", None),
                         votes=getattr(args, "votes", None))
@@ -82,20 +60,16 @@ def cmd_scan(args: argparse.Namespace) -> int:
     try:
         record_scan_manifest(repo)
         (out / "scan.pid").write_text(str(os.getpid()))
-        state = run_scan(repo, confirm_critical=confirm,
+        state = run_scan(repo,
                          threat_model_override=args.threat_model,
                          focus=args.focus, votes=args.votes,
                          vulns_file=args.vulns,
-                         confirm=prompt_confirm if confirm else None,
                          agent_events_path=out / "agents.jsonl",
                          progress=reporter,
                          cfg=_cfg,
                          cascade=getattr(args, "cascade", None))
         scan_elapsed = time.perf_counter() - scan_t0
         findings = state.get("verified", [])
-        # CI gate: min-confidence + fail-on severity filter
-        fail_at = SEVERITY_ORDER[args.fail_on]
-        min_conf = args.min_confidence
         write_json(findings, out / "findings.json")
         write_sarif(findings, out / "results.sarif")
         write_markdown(findings, out / "report.md")
@@ -155,13 +129,15 @@ def cmd_scan(args: argparse.Namespace) -> int:
                 json.dumps(_agent_summary, indent=2))
     except OSError as e:
         print(f"warning: could not write agent artifacts: {e}", file=sys.stderr)
+    from collections import Counter
+    st_counts = Counter(f.get("status", "unknown") for f in findings)
+    status_mix = ", ".join(f"{cnt} {st}" for st, cnt in st_counts.items() if st)
+
     meta = {
         "repo": state.get("repo", repo),
-        "fail_on": args.fail_on,
-        "min_confidence": args.min_confidence,
         "files": len(state.get("files", [])),
         "findings": len(findings),
-        "confirm_critical": confirm,
+        "status_mix": status_mix,
         "threat_model_source": state.get("threat_model_source", "summary"),
         "threat_model_persisted": threat_persisted,
         "threat_quality": state.get("threat_quality", {}) or {},
@@ -178,19 +154,11 @@ def cmd_scan(args: argparse.Namespace) -> int:
         "stage_timings": state.get("stage_timings") or {},
     }
     (out / "scan_meta.json").write_text(json.dumps(meta, indent=2))
-    # --fail-on honored in full; unknown severity strings default to info's
-    # rank (4), which no choice can reach, so they never fail CI either.
-    failing = [f for f in findings
-               if SEVERITY_ORDER.get(f.get("severity"), 4) <= fail_at
-               and safe_float(f.get("confidence", 0)) >= min_conf
-               and f.get("status") != "fp"]
     try:
-        reporter.done(findings=findings, out=out, fail_on=args.fail_on,
-                      min_confidence=min_conf, gated=failing,
-                      elapsed=scan_elapsed, state=state)
+        reporter.done(findings=findings, out=out, elapsed=scan_elapsed, state=state)
     except Exception:
         print(f"files={len(state.get('files', []))} findings={len(findings)} out={out}")
-    return 1 if failing else 0
+    return 0
 
 
 def cmd_threat_model(args: argparse.Namespace) -> int:
@@ -432,11 +400,6 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("scan", parents=[common], help="scan a repo or directory")
     s.add_argument("--out", default="runs/latest", help="output dir")
-    s.add_argument("--fail-on", default="high", choices=["critical", "high", "medium", "low"])
-    s.add_argument("--min-confidence", type=float, default=0.6)
-    s.add_argument("--confirm-critical", action="store_true",
-                   help="show a human-approval prompt when critical/high findings "
-                        "are confirmed (informational: findings are never demoted, the scan proceeds)")
     s.add_argument("--threat-model", default=None,
                    help="override THREAT_MODEL.md path (default: <repo>/THREAT_MODEL.md, else deterministic draft)")
     s.add_argument("--focus", default=None,

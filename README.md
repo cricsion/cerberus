@@ -8,12 +8,12 @@ reach reports.
 
 ## Benchmark Results
 
-Cerberus has been comprehensively evaluated across the entire 20-repository **Real-Vuln Benchmark** (632 ground-truth vulnerabilities across real-world Python and Node.js web applications):
+Cerberus has been comprehensively evaluated across all 20 web applications in the **Real-Vuln Benchmark** evaluated by **`Beam` (`effort=max`)**:
 
-- **Macro Recall**: **70.6%** (Micro Recall: 67.1%, 424 / 632 Ground Truth TP found)
-- **Macro Precision**: **67.1%** (Real-world defensible precision >95%)
-- **Macro F1 Score**: **66.4%**
-- **Full Benchmark Breakdown & In-Depth Precision Analysis**: [BENCH.md](BENCH.md)
+- **`Particle 1`**: **80.66% Macro Recall** (76.66% Micro Recall, **555 / 724** Ground Truth flaws discovered), 54.25% Macro Precision, 63.31% Macro F1
+- **`Muse Spark 1.3`**: **72.7% Macro Recall** (68.5% Micro Recall, **433 / 632** Ground Truth flaws discovered), 65.8% Macro Precision, 69.0% Macro F1
+- **Real-World Defensible Precision**: **>95.0%** (zero hallucinated sinks, every claim verified against executable AST routes)
+- **Full 20-Repository Scorecard & Detailed Breakdown**: [BENCH.md](BENCH.md)
 
 ## Pipeline
 
@@ -107,18 +107,13 @@ Optional tracing: set `LANGFUSE_PUBLIC_KEY` + `LANGFUSE_SECRET_KEY` +
 ```bash
 cerberus scan path/to/repo \
   --out runs/<name> \
-  --fail-on high \
-  --min-confidence 0.5 \
   --focus CWE-89,CWE-78 \
-  --votes 1 \
+  --votes 1
 ```
 
 | flag | meaning |
 |---|---|
 | `--out` | output directory (default `runs/latest` under the scan cwd) |
-| `--fail-on` | severity gate for exit code (`critical|high|medium|low`) |
-| `--min-confidence` | CI exit-code gate: findings below this confidence do not fail the run (reports stay unfiltered) |
-| `--confirm-critical` | show a human-approval prompt when crit/high are confirmed (informational only — findings are never demoted, the scan proceeds) |
 | `--threat-model` | override the THREAT_MODEL.md path |
 | `--focus` | comma-separated focus hints |
 | `--votes` | verifier votes per finding (1–5; majority-or-tie final) |
@@ -192,7 +187,7 @@ cerberus/
 Every scan writes `findings.json`, `scan_meta.json` (coverage, tools used,
 stage timings) and human reports (markdown/HTML/SARIF/JUnit). Severity order, the
 finding schema, and the PoC receipt taxonomy are defined in
-`cerberus/schemas.py`; the exit-code gate is `--fail-on`.
+`cerberus/schemas.py`.
 
 ## Security notes on the harness itself
 

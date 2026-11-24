@@ -62,8 +62,7 @@ class PocBatchResult(BaseModel):
 
 
 def _sort_by_severity(findings: list[dict]) -> list[dict]:
-    sev_rank = {s: i for i, s in enumerate(SEVERITY_ORDER)}
-    return sorted(findings, key=lambda f: sev_rank.get(str(f.get("severity", "")).lower(), 99))
+    return sorted(findings, key=lambda f: SEVERITY_ORDER.get(str(f.get("severity", "")).lower(), 99))
 
 
 def _build_batch_task(findings: list[dict], repo: str) -> str:

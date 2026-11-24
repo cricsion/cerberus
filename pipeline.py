@@ -4,7 +4,6 @@ import logging
 import os
 import sys
 import threading
-from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 from typing import Any, TypedDict
@@ -79,7 +78,6 @@ class ScanState(TypedDict, total=False):
     votes_override: int
     triage_log: list[dict]
     tools_used: list[str]
-    confirm_critical: bool
     fanout_payloads: list[dict]
     candidates: list[dict]
     signals: list[dict]
@@ -214,20 +212,6 @@ def indexer_node(state: ScanState) -> dict:
     _add_signal("prefilter",
                 _call_tool(regex_prefilter, target=repo), keep_text=True)
 
-    def _template_stage() -> list[dict]:
-        from cerberus.tools.sast import template_reflect_candidates
-
-        _tpl = template_reflect_candidates(repo)
-        for c in _tpl:
-            c.setdefault("status", "needs-review")
-        return _tpl
-
-    _tpl = runner("template_reflect", _template_stage,
-                  default=[], logger=logger)
-    if _tpl:
-        _tools_used.append("template_reflect")
-        cands.extend(_tpl)
-
     # No whole-repo Semgrep/OpenGrep: hunters scan their own unit files; the indexer keeps fast signals only.
     for cid, scanner in (("secrets", secrets_scan), ("sca", sca_scan),
                          ("iac", iac_check)):
@@ -306,8 +290,6 @@ def threat_model_node(state: ScanState, agent_registry: Any = None) -> dict:
         for _r in ("threat:researcher", "threat:historian", "threat:synthesizer"):
             agent_registry.create(_r, _r, parent_stage="threat_model",
                                   model=_model, state=AgentState.queued)
-            agent_registry.transition(_r, AgentState.running,
-                                      parent_stage="threat_model")
     # Artifact writing stays in the CLI (single writer).
 
     def _threat_doc_stage() -> dict:
@@ -349,7 +331,8 @@ def threat_model_node(state: ScanState, agent_registry: Any = None) -> dict:
                     repo, files, signals, summary, md, _cfg2,
                     vulns=vulns, vulns_path=vulns_path,
                     measured_facts=_th.measured_facts(
-                        repo, files, signals, summary, vulns))
+                        repo, files, signals, summary, vulns),
+                    agent_registry=agent_registry)
                 if enriched.strip():
                     md = enriched
             except Exception as e:
@@ -397,15 +380,19 @@ def threat_model_node(state: ScanState, agent_registry: Any = None) -> dict:
         e = stage_err["exc"]
         if agent_registry is not None:
             for _r in ("threat:researcher", "threat:historian", "threat:synthesizer"):
-                agent_registry.transition(_r, AgentState.failed,
-                                          parent_stage="threat_model",
-                                          error=str(e))
+                h = agent_registry.get(_r)
+                if h is None or not getattr(h.state, "terminal", False):
+                    agent_registry.transition(_r, AgentState.failed,
+                                              parent_stage="threat_model",
+                                              error=str(e))
         out["threat_model_source"] = "summary"
     else:
         if agent_registry is not None:
             for _r in ("threat:researcher", "threat:historian", "threat:synthesizer"):
-                agent_registry.transition(_r, AgentState.succeeded,
-                                          parent_stage="threat_model")
+                h = agent_registry.get(_r)
+                if h is None or not getattr(h.state, "terminal", False):
+                    agent_registry.transition(_r, AgentState.succeeded,
+                                              parent_stage="threat_model")
     return out
 
 
@@ -739,32 +726,6 @@ def validator_node(state: ScanState, agent_registry: Any = None) -> dict:
                   f"{_time.time()-t0:.0f}s "
                   f"{dict(_Counter(f.get('status') for f in validated))}")
     return {"verified": validated}
-
-
-def _is_hot(f: dict) -> bool:
-    return f.get("severity") in ("critical", "high") and f.get("status") == "confirmed"
-
-
-def confirm_critical_step(state: ScanState,
-                          confirm: Callable[[dict], bool] | None) -> dict:
-    verified = list(state.get("verified", []) or [])
-    hot = [f for f in verified if _is_hot(f)]
-    if not hot:
-        return {}
-    payload = {
-        "question": "confirmed critical/high findings — proceed?",
-        "findings": [{"id": f.get("id"), "title": f.get("title"),
-                      "path": f.get("path"),
-                      "start_line": f.get("start_line")} for f in hot[:20]],
-    }
-    # If a confirmation callback is explicitly provided, invoke it
-    if confirm is not None:
-        try:
-            confirm(payload)
-        except Exception as e:
-            logger.warning("confirm callback error: %s", e)
-    # Never demote findings: preserve verified state as confirmed
-    return {}
 
 
 def triage_node(state: ScanState, agent_registry: Any = None) -> dict:
@@ -1231,12 +1192,11 @@ def _fan_out_hunters(state: dict, max_workers: int,
     return busy
 
 
-def run_scan(repo: str, confirm_critical: bool = False,
+def run_scan(repo: str,
              threat_model_override: str | None = None,
              focus: list[str] | str | None = None,
              votes: int | None = None,
              vulns_file: str | None = None,
-             confirm: Callable[[dict], bool] | None = None,
              agent_events_path: Any = None,
              progress: Any = None,
              cfg: dict | None = None,
@@ -1280,8 +1240,6 @@ def run_scan(repo: str, confirm_critical: bool = False,
                                             events_path=agent_events_path)
         except Exception:
             _agent_registry = None
-        if confirm_critical:
-            state["confirm_critical"] = True
         if threat_model_override:
             state["threat_model_override"] = threat_model_override
         if vulns_file:
@@ -1376,8 +1334,6 @@ def run_scan(repo: str, confirm_critical: bool = False,
         _stage("aggregator", lambda: apply_update(state, aggregator_node(state)))
         _reset_agent_scratch_phase(state.get("repo", "."))
         _stage("validator", lambda: apply_update(state, validator_node(state, agent_registry=_agent_registry)))
-        if state.get("confirm_critical"):
-            _stage("confirm_critical", lambda: apply_update(state, confirm_critical_step(state, confirm)))
         _stage("triage", lambda: apply_update(state, triage_node(state, agent_registry=_agent_registry)))
         _stage("poc_generator", lambda: apply_update(state, poc_node(state, agent_registry=_agent_registry)))
         _stage("threat_update", lambda: apply_update(state, threat_update_node(state)))

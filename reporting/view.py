@@ -169,7 +169,7 @@ def view_run(run_dir: Path, *, console: Any = None, agent: Any = None,
 
     header_lines = [f"run: {run_dir}"]
     if isinstance(meta, dict):
-        for key in ("repo", "files", "findings", "fail_on", "min_confidence",
+        for key in ("repo", "files", "findings",
                     "threat_model_source", "threat_quality", "tools_used"):
             if key in meta and meta[key] is not None:
                 header_lines.append(f"{key}: {meta[key]}")
@@ -247,7 +247,7 @@ def list_runs(runs_dir: str | Path, *, limit: int = 50, console: Any = None) -> 
             Text(clean_untrusted(meta.get("repo", ""))),
             Text(clean_untrusted(meta.get("files", ""))),
             Text(clean_untrusted(meta.get("findings", ""))),
-            Text(clean_untrusted(f"crit/high gate: {meta.get('fail_on', '')}")),
+            Text(clean_untrusted(meta.get("status_mix", ""))),
         )
     console.print(table)
     return 0
