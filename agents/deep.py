@@ -16,12 +16,8 @@ from langchain_core.exceptions import (
 )
 from langchain_core.language_models.chat_models import BaseChatModel
 
+from cerberus import observability as _obs
 from cerberus.config import as_bool, get_config
-
-try:
-    from cerberus import observability as _obs
-except Exception:  # observability module unavailable → tracing disabled (fail-open)
-    _obs = None
 
 BASE_EXCLUDED_TOOLS = frozenset({
     "delete", "task"
@@ -45,9 +41,14 @@ SKILLS_SOURCES = [(SKILLS_ROUTE, "Scanner")]
 SKILLS_DIR = Path(__file__).resolve().parent.parent / "skills"
 SCRATCH_ROUTE = "/.cerberus/scratch/"
 
+class SandboxBackendError(RuntimeError):
+    """The configured backend is unavailable; never degrade without a repo."""
+
+
 # Fail-loud operator-config errors (never a needs-review verdict); ContextOverflowError deliberately excluded (oversized unit fails open).
 CONFIG_ERRORS = (ModelAuthenticationError, ModelPermissionDeniedError,
-                 ModelInvalidRequestError, ModelNotFoundError)
+                 ModelInvalidRequestError, ModelNotFoundError,
+                 SandboxBackendError)
 
 # Harness bugs must bubble up (never fail open into needs-review); excludes ValueError (pydantic) and RuntimeError (transport stand-in).
 PROGRAMMING_ERRORS = (AttributeError, NameError, UnboundLocalError, TypeError,
@@ -437,11 +438,21 @@ def build_deep_agent(llm: Any, *, system_prompt: str, tools: list | None = None,
                   "using the local backend", file=sys.stderr)
             backend = RepoLocalBackend(repo_path=rd.resolve())
         else:
-            # All agents of the run share ONE container; unbuildable sandbox degrades to the repo-confined local backend.
+            from cerberus.config import effective_config
+
+            _sb_backend = str(effective_config(cfg)["sandbox"]["backend"]).strip().lower()
+            _sb_fallback = "none" if _sb_backend == "docker" else "local"
             backend = _acquire_backend(
-                cfg, rd.resolve(), label=name or "agent", fallback="local",
-                refused_msg="[deep] sandbox backend refused ({exc}); "
-                            "using the local backend")
+                cfg, rd.resolve(), label=name or "agent", fallback=_sb_fallback,
+                refused_msg=(
+                    "[deep] sandbox backend refused ({exc}); "
+                    + ("using the local backend" if _sb_fallback == "local"
+                       else "continuing without a sandbox backend")))
+            if backend is None and _sb_fallback == "none":
+                raise SandboxBackendError(
+                    "docker sandbox backend unavailable; refusing to run "
+                    "without a repository backend (check the Docker daemon "
+                    "and image: sandbox/docker/build.sh)")
     else:
         if root_dir:
             target_repo = Path(root_dir)

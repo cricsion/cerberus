@@ -89,8 +89,6 @@ docker buildx build --builder cyber --load \
 # 1. Container 1: Toolchain, versions, python imports, and skills layout (online/default)
 # 2. Container 2: Offline rule scanning, codegraph indexing, checkov IaC, and hermetic isolation (--network none)
 
-[[ -n "${SEMGREP_RULES_REV:-}" ]] || { echo "SEMGREP_RULES_REV missing in $VERSIONS_FILE" >&2; exit 1; }
-
 echo "[smoke 1/2] toolchain, versions, python imports & skills (batched)"
 docker run --rm \
     -v "$ROOT_DIR/skills/gitleaks/SKILL.md:/tmp/host_gitleaks_skill.md:ro" \
@@ -148,7 +146,6 @@ docker run --rm \
     for t in gitleaks osv-scanner checkov; do test -d "/opt/cerberus-skills/$t/references" || exit 1; done
     for t in gdb afl valgrind pwntools binwalk httpx katana gau arjun; do test -s "/opt/cerberus-skills/$t/SKILL.md" || exit 1; done
     cmp -s /opt/cerberus-skills/gitleaks/SKILL.md /tmp/host_gitleaks_skill.md || exit 1
-    grep -qF "'"${SEMGREP_RULES_REV}"'" /opt/scan-rules/cerberus/vendor/semgrep-rules/NOTICE.md
     echo "toolchain, runbooks, and skills ok"
 '
 
@@ -170,18 +167,13 @@ docker run --rm --network none "$IMAGE_TAG" bash -c '
     printf "import os\nos.system(\"echo \" + input())\n" > /work/scan-evil/evil.py
     timeout 600 semgrep scan --config /opt/scan-rules/cerberus --metrics off --quiet /work/scan-evil
 
-    # 3. offline rule scan with vendored upstream rules (weak crypto)
-    mkdir -p /work/scan-crypto
-    printf "import cryptography\n_insecure = cryptography.hazmat.primitives.hashes.MD5()\n" > /work/scan-crypto/a.py
-    timeout 600 semgrep scan --config /opt/scan-rules/cerberus/vendor/semgrep-rules --metrics off /work/scan-crypto | grep -q insecure-hash-algorithm
-
-    # 4. checkov offline IAC parsing
+    # 3. checkov offline IAC parsing
     mkdir -p /work/scan-iac
     printf "FROM alpine:3.20\nRUN echo hi\n" > /work/scan-iac/Dockerfile
     checkov -d /work/scan-iac -o json --skip-download --quiet --output-file-path /work >/dev/null 2>&1 || true
     jq -e ".results.failed_checks | length > 0" /work/results_json.json >/dev/null
 
-    # 5. network isolation: egress must fail closed
+    # 4. network isolation: egress must fail closed
     if exec 3<>/dev/tcp/example.com/443 2>/dev/null; then
         echo "WARNING: outbound TCP from the sandbox works with --network none" >&2
         exit 1

@@ -185,18 +185,7 @@ def _egress_span(node: dict, tree) -> tuple[int, int] | None:
             return (start, end)
     return node_span if node_span[0] else None
 
-def _callee_text(call_node, src: bytes) -> str:
-    """The callee exactly as written: ``svc.handle`` for a member call."""
-    if call_node is None:
-        return ""
-    for field in ("function", "callee", "method", "name"):
-        child = call_node.child_by_field_name(field)
-        if child is not None:
-            text = _ts.node_text(child, src).strip()
-            if text:
-                return text
-    named = [c for c in call_node.children if c.is_named]
-    return _ts.node_text(named[0], src).strip() if named else ""
+_callee_text = _common._callee_text
 
 _URLISH_NAME_RE = re.compile(r"^(?:url|uri|endpoint|host|hostname|domain|target|"
                              r"dest|destination|base|baseurl|base_url|api|"
@@ -309,14 +298,7 @@ def _is_assignment(node) -> bool:
         return False
     return node.type in _ASSIGNMENT_TYPES or node.type.endswith(_ASSIGNMENT_SUFFIXES)
 
-def _assign_target(node, src: bytes) -> str:
-    """The left-hand side of an assignment-ish node, whatever the grammar says."""
-    for field in ("left", "name", "pattern", "target"):
-        child = node.child_by_field_name(field)
-        if child is not None:
-            return _ts.node_text(child, src)
-    text = _ts.node_text(node, src)
-    return text.split("=", 1)[0] if "=" in text else ""
+_assign_target = _common._assign_target
 
 _SENTINEL = "\x00"
 _URL_SCHEME_RE = re.compile(r"^([A-Za-z][A-Za-z0-9+.\-]*)://")

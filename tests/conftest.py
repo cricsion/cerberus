@@ -16,12 +16,10 @@ from pathlib import Path
 
 import pytest
 
-# The product tree lives one level up (cerberus/). pytest.ini's pythonpath
-# covers normal runs; this keeps `import cerberus` working on bare-tree runs
-# where pytest compiles without the ini (or from another cwd).
-_REPO_PARENT = Path(__file__).resolve().parents[2]
-if str(_REPO_PARENT) not in sys.path:
-    sys.path.insert(0, str(_REPO_PARENT))
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+for _path in (_REPO_ROOT.parent, _REPO_ROOT):
+    if str(_path) not in sys.path:
+        sys.path.insert(0, str(_path))
 
 _SCAN_ENV_KEYS = (
     "TARGET_REPO",

@@ -67,16 +67,24 @@ def _llm_structured(cfg: dict, model: Any, system: str, human: str) -> Any:
 
     from deepagents.backends.protocol import SandboxBackendProtocol
 
-    from cerberus.agents.deep import run_structured
+    from cerberus.agents.deep import SandboxBackendError, run_structured
     from cerberus.config import effective_config
     from cerberus.sandbox import _acquire_backend, close_backend
 
     cfg = effective_config(cfg)
     backend = None
     if agent_name != "threat:synthesizer":
-        # A refused sandbox falls back to the repo-confined local backend.
-        backend = _acquire_backend(cfg, root, label=agent_name,
-                                   fallback="local")
+        _sb_backend = str(cfg["sandbox"]["backend"]).strip().lower()
+        _sb_fallback = "none" if _sb_backend == "docker" else "local"
+        backend = _acquire_backend(
+            cfg, root, label=agent_name,
+            fallback=_sb_fallback,
+        )
+        if backend is None and _sb_fallback == "none":
+            raise SandboxBackendError(
+                "docker sandbox backend unavailable; refusing to run "
+                "without a repository backend (check the Docker daemon "
+                "and image: sandbox/docker/build.sh)")
 
     runtime_note = "No shell tool is available; continue with static analysis."
     if isinstance(backend, SandboxBackendProtocol):
@@ -130,7 +138,7 @@ def _llm_structured(cfg: dict, model: Any, system: str, human: str) -> Any:
 
 def _llm_text(cfg: dict, system: str, human: str,
               root_dir: str | None = None) -> str:
-    from cerberus.agents.deep import run_structured
+    from cerberus.agents.deep import SandboxBackendError, run_structured
     from cerberus.config import effective_config
     from cerberus.sandbox import _acquire_backend, close_backend
 
@@ -138,8 +146,17 @@ def _llm_text(cfg: dict, system: str, human: str,
     _mk = _threat_mk(cfg)
     backend = None
     if root_dir:
-        backend = _acquire_backend(cfg, root_dir, label="threat",
-                                   fallback="local")
+        _sb_backend = str(cfg["sandbox"]["backend"]).strip().lower()
+        _sb_fallback = "none" if _sb_backend == "docker" else "local"
+        backend = _acquire_backend(
+            cfg, root_dir, label="threat",
+            fallback=_sb_fallback,
+        )
+        if backend is None and _sb_fallback == "none":
+            raise SandboxBackendError(
+                "docker sandbox backend unavailable; refusing to run "
+                "without a repository backend (check the Docker daemon "
+                "and image: sandbox/docker/build.sh)")
     try:
         _, text = run_structured(
             _mk, None, system, human, timeout=int(cfg["timeout"]),

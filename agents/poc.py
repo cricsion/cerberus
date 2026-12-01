@@ -172,7 +172,7 @@ def materialize_poc(finding: dict, backend: Any, run_id: str | None = None,
 
     # 2. In-container path (survives phase reset under /work/_shared)
     container_file = f"{SHARED_POC_DIR}/{fid}/{fname}"
-    if backend is not None and hasattr(backend, "execute"):
+    if backend is not None and hasattr(backend, "execute") and poc.get("script_path") != container_file:
         try:
             b64 = base64.b64encode(script_bytes).decode("ascii")
             setup_cmd = (

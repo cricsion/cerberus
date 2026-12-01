@@ -95,10 +95,6 @@ class FindingDict(TypedDict, total=False):
     conditions: list[str]
 
 
-class HunterResultDict(TypedDict, total=False):
-    findings: list[FindingDict]
-
-
 class Taint(BaseModel):
     """Source-to-sink chain. All optional: partial chains still carry signal."""
     model_config = ConfigDict(extra="allow")

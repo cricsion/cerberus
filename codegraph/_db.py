@@ -26,12 +26,13 @@ that helpers hand back decoded (``None``/``{}``/``[]`` when unparsable);
 from __future__ import annotations
 
 import json
-import os
 import re
 import sqlite3
 import threading
 import urllib.parse
 from pathlib import Path
+
+from cerberus.tools._compat import env_int as _env_int
 
 # Index location relative to the repo root.
 DB_RELATIVE_PATH = ".codegraph/codegraph.db"
@@ -124,14 +125,6 @@ def _is_low_value_file(file_path: str, generated: frozenset[str] | set[str]) -> 
 
 
 # --- limits and SQL plumbing ---------------------------------------------------
-
-def _env_int(key: str, default: int) -> int:
-    """Env override as int; ``default`` when unset or invalid (never raises)."""
-    try:
-        v = os.environ.get(key)
-        return int(v) if v else default
-    except (TypeError, ValueError):
-        return default
 
 
 def _resolve_rows(value, env_key: str, default: int) -> int:
@@ -317,8 +310,15 @@ def index_state(root: str = ".") -> dict:
     out["mode"] = last_open_mode
     out["nodes"] = _count(conn, "nodes")
     out["edges"] = _count(conn, "edges")
-    out["unresolved_refs"] = _count(conn, "unresolved_refs", "WHERE status = 'failed'")
-    out["refs_pending"] = _count(conn, "unresolved_refs", "WHERE status = 'pending'")
+    ref_row = _fetch_one(
+        conn,
+        "SELECT COALESCE(SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END), 0), "
+        "COALESCE(SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END), 0) "
+        "FROM unresolved_refs",
+    )
+    if ref_row is not None:
+        out["unresolved_refs"] = int(ref_row[0] or 0)
+        out["refs_pending"] = int(ref_row[1] or 0)
     return out
 
 

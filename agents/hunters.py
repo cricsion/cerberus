@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import logging
-from pathlib import Path
 import re
 import sys
+import threading
+from pathlib import Path
 from typing import Any
 
+from cerberus import observability as _obs
 from cerberus.agents.deep import extract_structured, is_fatal_error, sanitize_model_kwargs
 from cerberus.config import effective_config
 from cerberus.fallback import EMPTY_STRUCTURED, runner
@@ -27,10 +29,6 @@ _logger = logging.getLogger(__name__)
 # deduped against seen).
 _EMPTY_PASS_STREAK = 2
 
-try:
-    from cerberus import observability as _obs
-except Exception:  # observability module unavailable → tracing disabled (fail-open)
-    _obs = None
 
 def _sort_by_confidence(findings: list[dict]) -> list[dict]:
     return sorted(findings, key=lambda f: -safe_float(f.get("confidence", 0)))
@@ -60,6 +58,7 @@ def _norm_refs(raw, repo: str | None = None) -> list:
 
 _TAINT_PATH_RE = re.compile(r"^([^\s:]+):(\d+)(.*)$")
 _ROUTING_CACHE: dict[str, tuple[list[dict], list[dict]]] = {}
+_ROUTING_CACHE_LOCK = threading.Lock()
 
 
 def _get_ast_enclosing_symbol(file_path: Path, line: int) -> str:
@@ -96,17 +95,19 @@ def _resolve_deterministic_taint(path: str, line: int, repo: str | None = None) 
 
         repo_dir = Path(repo).resolve()
         repo_key = str(repo_dir)
-        cached = _ROUTING_CACHE.get(repo_key)
+        with _ROUTING_CACHE_LOCK:
+            cached = _ROUTING_CACHE.get(repo_key)
         if cached is None:
             try:
                 manifest_res = native.routing_manifest(repo_key)
                 manifest = manifest_res.get("manifest") if isinstance(manifest_res, dict) else None
                 entries = manifest.get("entries") if isinstance(manifest, dict) else (manifest if isinstance(manifest, list) else [])
                 deps = native.file_dependency_pairs(repo_key)
-                cached = (entries or [], deps or [])
+                computed = (entries or [], deps or [])
             except Exception:
-                cached = ([], [])
-            _ROUTING_CACHE[repo_key] = cached
+                computed = ([], [])
+            with _ROUTING_CACHE_LOCK:
+                cached = _ROUTING_CACHE.setdefault(repo_key, computed)
 
         entries, dep_pairs = cached
         if not entries:

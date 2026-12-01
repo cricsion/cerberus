@@ -288,8 +288,10 @@ def _walk(node):
     while stack:
         current = stack.pop()
         yield current
-        children = list(current.children)
-        stack.extend(reversed(children))
+        try:
+            stack.extend(reversed(list(current.children)))
+        except Exception:
+            continue
 
 
 def _best_containing(tree, line: int, wanted):

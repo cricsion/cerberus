@@ -30,27 +30,8 @@ from cerberus.codegraph._common import (
     _cap_rows,
     _split_top_level,
 )
+from cerberus.tools._compat import tool
 from cerberus.tools.code import _safe_path
-
-try:
-    from langchain_core.tools import tool
-except ImportError:  # pragma: no cover - langchain absent
-    def tool(*dargs, **dkwargs):  # type: ignore
-        def deco(fn):
-            return fn
-        if dargs and callable(dargs[0]):
-            return dargs[0]
-        return deco
-
-
-class _ContractReport(_common.Report):
-    """Keep the old fluent ``add(*lines)`` shape over the shared report API."""
-
-    def add(self, *lines: str) -> _ContractReport:
-        """Append one or more already-rendered lines and keep the chain fluent."""
-        self.lines.extend(lines)
-        return self
-
 
 # caps — env-key strings and values are frozen (MUST-NOT-CHANGE #2)
 
@@ -448,7 +429,7 @@ def inspect_type_contract(symbol_name_or_node_id: str, root: str = ".",
     except (TypeError, ValueError):
         start, end = 0, 0
 
-    out = _ContractReport([
+    out = _common.Report([
         f"# type contract: {file_path}:{start}"
         + (f"-{end}" if end and end != start else "")
         + f" ({kind} {name})",

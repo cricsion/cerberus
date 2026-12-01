@@ -39,7 +39,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 
-from cerberus.codegraph import _db, _ts
+from cerberus.codegraph import _common, _db, _ts
 from cerberus.codegraph._common import (
     _CONF_MIN,
     _HANDLER_KINDS,
@@ -67,16 +67,7 @@ from cerberus.codegraph._common import (
     _walk,
     tool_gate,
 )
-
-try:
-    from langchain_core.tools import tool
-except ImportError:  # pragma: no cover - langchain absent
-    def tool(*dargs, **dkwargs):  # type: ignore
-        def deco(fn):
-            return fn
-        if dargs and callable(dargs[0]):
-            return dargs[0]
-        return deco
+from cerberus.tools._compat import tool
 
 # Kept module-level aliases (the shared bodies live in ``_common``).
 _callee_tail = _callee_tail_full
@@ -163,15 +154,6 @@ _CONF_STRENGTH = 0.10
 _CONF_NOGUARD = 0.05
 
 
-class _Sections(Report):
-    """``Report`` plus raw-line ``add()``: every row here is pre-rendered."""
-
-    def add(self, *lines: str) -> _Sections:
-        """Append already-formatted lines and return self (chainable)."""
-        self.lines.extend(lines)
-        return self
-
-
 def _truthy(value) -> bool:
     """A SQLite flag column (``nodes.is_async``) as a bool, never a surprise."""
     if value is None or isinstance(value, bool):
@@ -197,14 +179,7 @@ def _mentions(text: str, keys, ignore_case: bool = False) -> bool:
     return False
 
 
-def _assign_target(node, src: bytes) -> str:
-    """The left-hand side of an assignment-ish node, whatever the grammar calls it."""
-    for field in ("left", "name", "pattern", "target"):
-        child = node.child_by_field_name(field)
-        if child is not None:
-            return _ts.node_text(child, src)
-    text = _ts.node_text(node, src)
-    return text.split("=", 1)[0] if "=" in text else ""
+_assign_target = _common._assign_target
 
 
 def _normalise_decorator(text) -> str:
@@ -271,7 +246,7 @@ def compare_sibling_route_security(route_node_id: str, root: str = ".",
         profile["url"] = str(sib.get("name") or "")
         profiles.append((profile, sib, sib_handler))
 
-    report = _Sections([
+    report = Report([
         f"# route security consensus: {url or route_node_id}",
         f"target: route {_node_label(route)}"
         + (f" -> handler {_node_label(handler)}" if handler else ""),
@@ -539,7 +514,7 @@ def find_shared_state_readers_writers(state_symbol_or_table: str, root: str = ".
     site_cap = _cap_rows(limit, ENV_SITES, DEFAULT_SITES)
     finding_cap = _section_cap("CODEGRAPH_STATE_FINDINGS", DEFAULT_FINDINGS)
     cache: dict[str, tuple] = {}
-    report = _Sections([f"# shared state readers/writers: {symbol}"])
+    report = Report([f"# shared state readers/writers: {symbol}"])
     all_sites: list[dict] = []
     for carrier in carriers:
         sites = _state_sites(conn, root, carrier, head, site_cap, cache)
@@ -1036,7 +1011,7 @@ def trace_state_machine_transitions(entity_name: str, status_field: str = "statu
     finding_cap = _section_cap("CODEGRAPH_TRANSITION_FINDINGS", DEFAULT_FINDINGS)
     cache: dict[str, tuple] = {}
     endpoints: dict[str, str] = {}
-    report = _Sections([f"# state machine: {entity}.{field}"])
+    report = Report([f"# state machine: {entity}.{field}"])
     all_transitions: list[dict] = []
     all_unclassified = 0
     for carrier, parent in fields:

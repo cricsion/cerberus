@@ -464,18 +464,7 @@ def _iter_candidate_params(node: dict, root: str, src_cache: dict):
             "nodes.signature")
 
 
-def _callee_text(call_node, src: bytes) -> str:
-    """The callee exactly as written: ``svc.handle`` for a member call."""
-    if call_node is None:
-        return ""
-    for field in ("function", "callee", "method", "name"):
-        child = call_node.child_by_field_name(field)
-        if child is not None:
-            text = _ts.node_text(child, src).strip()
-            if text:
-                return text
-    named = [c for c in call_node.children if c.is_named]
-    return _ts.node_text(named[0], src).strip() if named else ""
+_callee_text = _common._callee_text
 # A written-out receiver never passes ``self``, so index 0 is a real argument.
 _RECEIVER_SEPARATORS = (".", "::", "->", "\\")
 

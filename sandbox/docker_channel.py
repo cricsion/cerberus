@@ -107,11 +107,7 @@ def client_for(timeout: float = 60.0):
         client = _client_cache.get(bucket)
         if client is not None:
             return client
-        try:
-            import docker
-        except ImportError as e:
-            raise RuntimeError(
-                "the docker SDK is not installed: pip install docker") from e
+        import docker
         client = docker.from_env(timeout=bucket)
         _client_cache[bucket] = client
         return client
@@ -261,12 +257,9 @@ def _registry_auth(image: str) -> dict | None:
 def _image_missing(e: Exception) -> bool:
     """True when a create failure is the daemon's "image not found" — the
     ONLY error the opt-in pull may retry (a mount refusal or a name conflict
-    must keep failing fast). Lazy import: the SDK-missing case cannot be an
-    image problem, so it returns False."""
-    try:
-        import docker.errors
-    except ImportError:
-        return False
+    must keep failing fast)."""
+    import docker.errors
+
     return isinstance(e, docker.errors.ImageNotFound)
 
 

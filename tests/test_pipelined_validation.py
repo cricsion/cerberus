@@ -223,11 +223,12 @@ def test_run_scan_stage_order_and_confirm_between_validation_and_triage(monkeypa
     monkeypatch.setattr(g, "validator_node", stage(
         "validator", {"verified": [_hot("a")]}))
     monkeypatch.setattr(g, "triage_node", stage("triage"))
+    monkeypatch.setattr(g, "poc_node", stage("poc_generator"))
     monkeypatch.setattr(g, "threat_update_node", stage("threat_update"))
     monkeypatch.setattr(g, "scorer_node", stage("scorer"))
     out = g.run_scan("repo", cfg={"hunter": {"reruns": 0}})
     assert order == ["indexer", "threat_model", "hunters", "worker", "system_pass",
-                     "aggregator", "validator", "triage",
+                     "aggregator", "validator", "triage", "poc_generator",
                      "threat_update", "scorer"]
     assert out["verified"][0]["status"] == "confirmed"
 

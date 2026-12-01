@@ -164,8 +164,11 @@ class RunSandbox(RunSandboxBase):
         Fail-soft by contract: an un-creatable dir just omits the shadow; the
         index build then fails open ("continuing unindexed") at its own gate.
         """
-        cg = Path(str(self.repo_path)).resolve() / ".codegraph"
+        repo = Path(str(self.repo_path)).resolve()
+        cg = repo / ".codegraph"
         try:
+            if cg.is_symlink() or cg.resolve().parent != repo:
+                return ""
             cg.mkdir(parents=True, exist_ok=True)
         except OSError:
             return ""

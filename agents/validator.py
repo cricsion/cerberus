@@ -114,7 +114,7 @@ def evidence_gate(finding: dict) -> bool:
         return bool(finding.get("path") and finding.get("snippet")
                     and (taint.get("sink") or finding.get("evidence")))
     except Exception:
-        return True  # fail-open: never drop on gate error
+        return True
 
 
 def _majority_verdict(base: dict, votes: list[dict]) -> dict:
@@ -258,109 +258,101 @@ def _validate_unit_batch(group_name: str, items: list[dict], cfg: dict,
 
     ballots: dict[str, list[dict]] = {str(f.get("id")): [] for f in items}
     n_votes = max(1, min(5, int(n_votes or 1)))
-    # Cells are split upstream at cell_size; there is no further chunking:
-    # each cell is exactly one LLM call.
-    chunks = [items]
+    # Cells are split upstream at cell_size; each cell is one LLM call per vote.
 
     # Backend resolved once like hunters._run_unit (fail-soft).
     from cerberus.agents.toolsets import graph_tools
     from cerberus.sandbox import _acquire_backend, close_backend
     backend = (_acquire_backend(cfg, repo,
                                 label=f"validator-{group_name}") if repo else None)
-    tools = graph_tools()
-    tool_names = [getattr(t, "name", None) or getattr(t, "__name__", "tool")
-                  for t in tools]
-    # One agent build for every vote/chunk of this cell group.
-    from cerberus.agents.deep import build_deep_agent, make_llm, run_structured
-    from cerberus.prompts.validator import VerdictBatch
-    agent = runner(
-        f"agent validator-{group_name}",
-        lambda: build_deep_agent(
-            make_llm(mk, timeout=_timeout, max_retries=_max_retries),
-            system_prompt=VALIDATOR_SYSTEM, tools=tools,
-            response_format=VerdictBatch,
-            name=f"validator-{group_name}"[:60],
-            backend=backend, root_dir=repo,
-            scratchpad=True),
-        default=None, logger=_logger)
     try:
+        tools = graph_tools()
+        tool_names = [getattr(t, "name", None) or getattr(t, "__name__", "tool")
+                      for t in tools]
+        # One agent build and one prompt build for every vote of this cell.
+        from cerberus.agents.deep import build_deep_agent, make_llm, run_structured
+        from cerberus.prompts.validator import VerdictBatch, build_batch_task
+        payload = [_compact_finding(f) for f in items]
+        msg = build_batch_task(group_name, threat_md, payload,
+                               repo=repo, tools=tool_names)
+        msg_kb = len(msg.encode("utf-8")) // 1024
+        agent = runner(
+            f"agent validator-{group_name}",
+            lambda: build_deep_agent(
+                make_llm(mk, timeout=_timeout, max_retries=_max_retries),
+                system_prompt=VALIDATOR_SYSTEM, tools=tools,
+                response_format=VerdictBatch,
+                name=f"validator-{group_name}"[:60],
+                backend=backend, root_dir=repo,
+                scratchpad=True),
+            default=None, logger=_logger)
         for _round in range(n_votes):
             _vote = _round + 1
-            for chunk in chunks:
-                payload = [_compact_finding(f) for f in chunk]
-                from cerberus.prompts.validator import build_batch_task
-                msg = build_batch_task(group_name, threat_md, payload,
-                                       repo=repo, tools=tool_names)
-                _stage_line(f"[validator] unit '{group_name}' cell {cell_no + 1}: "
-                            f"{len(payload)} findings, "
-                            f"{len(msg.encode('utf-8')) // 1024} KB, "
-                            f"vote {_vote}/{n_votes}...")
-                # One registry handle per LLM call: validator:<unit>:cN:vM —
-                # mirrors trace_suffix so UI/trace use the same identity.
-                _aid = f"validator:{cell_scope}:v{_vote}"
+            _stage_line(f"[validator] unit '{group_name}' cell {cell_no + 1}: "
+                        f"{len(payload)} findings, {msg_kb} KB, "
+                        f"vote {_vote}/{n_votes}...")
+            # One registry handle per LLM call: validator:<unit>:cN:vM
+            _aid = f"validator:{cell_scope}:v{_vote}"
+            if agent_registry is not None:
+                agent_registry.transition(
+                    _aid, AgentState.running, role="validator",
+                    unit=group_name, parent_stage="validation",
+                    model=mk.get("model"))
+
+            def _call_validator_structured() -> tuple[Any, str]:
+                return run_structured(
+                    mk, VerdictBatch, VALIDATOR_SYSTEM, msg,
+                    timeout=_timeout,
+                    max_retries=_max_retries,
+                    name=f"validator-{group_name}"[:60],
+                    root_dir=repo, tools=tools, backend=backend,
+                    trace_suffix=f"{cell_scope}:v{_vote}",
+                    meta_extra={"unit": str(group_name),
+                                "cell": str(cell_no + 1),
+                                "vote": str(_vote)},
+                    agent=agent)
+
+            parsed: Any = None
+            verdicts: list[dict] = []
+            try:
+                parsed, _raw = runner(
+                    "validator batch", _call_validator_structured,
+                    default=EMPTY_STRUCTURED, logger=_logger)
+                verdicts = [v for v in structured_items(parsed, field="verdicts")
+                            if v.get("id")]
+            except Exception as e:
                 if agent_registry is not None:
                     agent_registry.transition(
-                        _aid, AgentState.running, role="validator",
+                        _aid, AgentState.failed, role="validator",
                         unit=group_name, parent_stage="validation",
-                        model=mk.get("model"))
+                        error=type(e).__name__)
+                raise
+            if agent_registry is not None:
+                if verdicts:
+                    agent_registry.transition(
+                        _aid, AgentState.succeeded, role="validator",
+                        unit=group_name, parent_stage="validation",
+                        message=f"{len(verdicts)} verdicts")
+                else:
+                    agent_registry.transition(
+                        _aid, AgentState.failed, role="validator",
+                        unit=group_name, parent_stage="validation",
+                        error=("no structured output" if parsed is None
+                               else "no verdicts"))
+            covered: set[str] = set()
+            for v in verdicts:
+                vid = str(v.get("id", ""))
+                if vid in ballots:
+                    ballots[vid].append(v)
+                    covered.add(vid)
 
-                def _call_validator_structured() -> tuple[Any, str]:
-                    return run_structured(
-                        mk, VerdictBatch, VALIDATOR_SYSTEM, msg,
-                        timeout=_timeout,
-                        max_retries=_max_retries,
-                        name=f"validator-{group_name}"[:60],
-                        root_dir=repo, tools=tools, backend=backend,
-                        trace_suffix=f"{cell_scope}:v{_vote}",
-                        meta_extra={"unit": str(group_name),
-                                    "cell": str(cell_no + 1),
-                                    "vote": str(_vote)},
-                        agent=agent)
-
-                parsed: Any = None
-                verdicts: list[dict] = []
-                try:
-                    parsed, _raw = runner(
-                        "validator batch", _call_validator_structured,
-                        default=EMPTY_STRUCTURED, logger=_logger)
-                    verdicts = [v for v in structured_items(parsed, field="verdicts")
-                                if v.get("id")]
-                except Exception as e:
-                    if agent_registry is not None:
-                        agent_registry.transition(
-                            _aid, AgentState.failed, role="validator",
-                            unit=group_name, parent_stage="validation",
-                            error=type(e).__name__)
-                    raise
-                if agent_registry is not None:
-                    if verdicts:
-                        agent_registry.transition(
-                            _aid, AgentState.succeeded, role="validator",
-                            unit=group_name, parent_stage="validation",
-                            message=f"{len(verdicts)} verdicts")
-                    else:
-                        agent_registry.transition(
-                            _aid, AgentState.failed, role="validator",
-                            unit=group_name, parent_stage="validation",
-                            error=("no structured output" if parsed is None
-                                   else "no verdicts"))
-                covered: set[str] = set()
-                for v in verdicts:
-                    vid = str(v.get("id", ""))
-                    if vid in ballots:
-                        ballots[vid].append(v)
-                        covered.add(vid)
-
-                # An omitted id is a partial reply, never an implicit confirmed/fp.
-                # No structured response at all is a failed round, not an empty
-                # verdict set.
-                note = OMITTED_NOTE if verdicts or parsed is not None else ROUND_FAILED_NOTE
-                missing = [f for f in chunk
-                           if str(f.get("id", "")) not in covered]
-                for ballot in needs_review_verdicts(missing, note):
-                    vid = str(ballot.get("id", ""))
-                    if vid in ballots:
-                        ballots[vid].append(ballot)
+            note = OMITTED_NOTE if verdicts or parsed is not None else ROUND_FAILED_NOTE
+            missing = [f for f in items
+                       if str(f.get("id", "")) not in covered]
+            for ballot in needs_review_verdicts(missing, note):
+                vid = str(ballot.get("id", ""))
+                if vid in ballots:
+                    ballots[vid].append(ballot)
     finally:
         close_backend(backend)
     out: list[dict] = []

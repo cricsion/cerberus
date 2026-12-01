@@ -64,32 +64,38 @@ def _bug_shapes(repo: str, limit: int = 20) -> str:
             return ""
         if Path(top.stdout.strip()).resolve() != target_root:
             return ""
+        marker = "__CERBERUS_COMMIT__"
         proc = _sp.run(
-            ["git", *_GIT_SAFE_OPTS, "-C", root, "log", f"--max-count={limit}", "--format=%H %s", "--no-merges"],
+            ["git", *_GIT_SAFE_OPTS, "-C", root, "log",
+             f"--max-count={limit}", f"--format={marker}%H %s",
+             "--name-only", "--no-merges"],
             capture_output=True, text=True, timeout=10)
         if proc.returncode != 0 or not proc.stdout.strip():
             return ""
         keys = ("fix", "secur", "cve", "vuln", "xss", "sqli", "inject",
                 "auth", "travers", "ssrf", "deser", "csrf", "crypto",
                 "overflow", "escape", "sanit", "permiss", "exploit")
-        scored = [(ln.split(" ", 1)[0], ln.split(" ", 1)[1] if " " in ln else ln)
-                  for ln in proc.stdout.splitlines() if ln.strip()]
-        hits = [(sha, subj) for sha, subj in scored
+        commits: list[tuple[str, list[str]]] = []
+        cur_subj: str | None = None
+        cur_files: list[str] = []
+        for raw in proc.stdout.splitlines():
+            if raw.startswith(marker):
+                if cur_subj is not None:
+                    commits.append((cur_subj, cur_files))
+                rest = raw[len(marker):]
+                cur_subj = rest.split(" ", 1)[1] if " " in rest else rest
+                cur_files = []
+            elif cur_subj is not None and raw.strip() and len(cur_files) < 6:
+                cur_files.append(raw.strip())
+        if cur_subj is not None:
+            commits.append((cur_subj, cur_files))
+        hits = [(subj, touched) for subj, touched in commits
                 if any(k in subj.lower() for k in keys)][:8]
         if not hits:
             return ""
         lines = ["Past fix-shaped commits (was each fix complete? applied everywhere else?):"]
         areas: dict[str, int] = {}
-        for sha, subj in hits:
-            try:
-                stat = _sp.run(
-                    ["git", *_GIT_SAFE_OPTS, "-C", root, "show", sha, "--format=",
-                     "--name-only", "--no-ext-diff"],
-                    capture_output=True, text=True, timeout=5)
-                touched = [ln.strip() for ln in stat.stdout.splitlines()
-                           if ln.strip()][:6] if stat.returncode == 0 else []
-            except Exception:
-                touched = []
+        for subj, touched in hits:
             for t in touched:
                 area = t.replace("\\", "/").split("/")[0]
                 areas[area] = areas.get(area, 0) + 1

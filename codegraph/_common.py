@@ -143,16 +143,30 @@ def _parsed_file(root: str, file_path: str, cache: dict):
     cache[key] = entry
     return entry
 
-def _walk(node):
-    """Depth-first, parent before children (never raises on partial nodes)."""
-    stack = [node]
-    while stack:
-        current = stack.pop()
-        yield current
-        try:
-            stack.extend(reversed(list(current.children)))
-        except Exception:
-            continue
+_walk = _ts._walk
+
+
+def _callee_text(call_node, src: bytes) -> str:
+    if call_node is None:
+        return ""
+    for field in ("function", "callee", "method", "name"):
+        child = call_node.child_by_field_name(field)
+        if child is not None:
+            text = _ts.node_text(child, src).strip()
+            if text:
+                return text
+    named = [c for c in call_node.children if c.is_named]
+    return _ts.node_text(named[0], src).strip() if named else ""
+
+
+def _assign_target(node, src: bytes) -> str:
+    """The left-hand side of an assignment-ish node, whatever the grammar says."""
+    for field in ("left", "name", "pattern", "target"):
+        child = node.child_by_field_name(field)
+        if child is not None:
+            return _ts.node_text(child, src)
+    text = _ts.node_text(node, src)
+    return text.split("=", 1)[0] if "=" in text else ""
 
 def _line_of(node) -> int:
     """1-based start line, 0 when unavailable."""
@@ -404,6 +418,11 @@ class Report:
     def blank(self) -> Report:
         """Append the block separator drivers use between sections."""
         self.lines.append("")
+        return self
+
+    def add(self, *lines: str) -> Report:
+        """Append already-formatted lines and return self (chainable)."""
+        self.lines.extend(lines)
         return self
 
     def numbered(self, position: int, title: str) -> Report:

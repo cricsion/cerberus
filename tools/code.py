@@ -122,6 +122,30 @@ def _safe_path(path: str, root: str = ".") -> Path:
     return resolved
 
 
+def _iter_repo_files(base: Path):
+    """Yield ``(file_path, rel_str)`` under *base*, pruning skipped/symlinked dirs."""
+    base_resolved = base.resolve()
+    for walk_root, dirs, names in os.walk(base, topdown=True, followlinks=False):
+        root_path = Path(walk_root)
+        kept_dirs = []
+        for d in sorted(dirs):
+            d_path = root_path / d
+            if d_path.is_symlink() or is_skipped_dir(d_path):
+                continue
+            kept_dirs.append(d)
+        dirs[:] = kept_dirs
+        for name in sorted(names):
+            f = root_path / name
+            try:
+                if f.is_symlink() or not f.is_file():
+                    continue
+                rel = f.relative_to(base)
+                f.resolve().relative_to(base_resolved)
+            except (OSError, ValueError):
+                continue
+            yield f, str(rel)
+
+
 def grep_files(regex: str, include: str = "*.py", root: str = ".", limit: int | None = None, offset: int = 0) -> str:
     """Ripgrep-like search, the shared engine behind the deterministic passes.
 
@@ -180,27 +204,9 @@ def grep_files(regex: str, include: str = "*.py", root: str = ".", limit: int | 
         if fnmatch.fnmatch(f.name, include) or include == "*":
             _search_file(f)
     else:
-        try:
-            walker = sorted(base.rglob("*"))
-        except OSError:
-            return "(no matches)"
-        for f in walker:
-            try:
-                if not f.is_file() or f.is_symlink():
-                    continue
-            except OSError:
-                continue
-            try:
-                rel = f.relative_to(base)
-                # rglob descends through symlink dirs; re-check each file.
-                f.resolve().relative_to(base.resolve())
-            except ValueError:
-                continue
-            if is_skipped_relpath(base, rel):
-                continue
-            # Match the bare name and the rel path (patterns like *.html vs subdirs)
+        for f, rel_str in _iter_repo_files(base):
             if include != "*" and not fnmatch.fnmatch(f.name, include) \
-                    and not fnmatch.fnmatch(str(rel), include):
+                    and not fnmatch.fnmatch(rel_str, include):
                 continue
             _search_file(f)
     total = len(hits)

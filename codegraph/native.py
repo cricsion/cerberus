@@ -24,10 +24,23 @@ from pathlib import Path
 _logger = logging.getLogger(__name__)
 
 _RUNNER_PATH = Path(__file__).resolve().parent / "native_runner.cjs"
+_RUNNER_CODE_CACHE: str | None = None
+
+
+def _get_runner_code() -> str:
+    global _RUNNER_CODE_CACHE
+    if _RUNNER_CODE_CACHE is None:
+        _RUNNER_CODE_CACHE = _RUNNER_PATH.read_text(encoding="utf-8")
+    return _RUNNER_CODE_CACHE
+
+
+_CLEAN_ENV_KEYS = frozenset({
+    "PATH", "NODE_PATH", "LANG", "LC_ALL", "LC_CTYPE",
+})
 
 
 def _clean_env() -> dict[str, str]:
-    env = dict(os.environ)
+    env = {k: v for k, v in os.environ.items() if k in _CLEAN_ENV_KEYS}
     env.update({
         "PYTHONDONTWRITEBYTECODE": "1",
         "CODEGRAPH_NO_DAEMON": "1",
@@ -60,7 +73,7 @@ def _run_node_runner(cmd: str, repo: str, *args: str, timeout: int = 30) -> dict
     from cerberus.sandbox.system_exec import sandbox_lane, system_execute
 
     if sandbox_lane() == "docker" and getattr(subprocess.run, "__module__", "") == "subprocess":
-        runner_code = _RUNNER_PATH.read_text(encoding="utf-8")
+        runner_code = _get_runner_code()
         escaped_args = " ".join(shlex.quote(str(a)) for a in args)
         sh_cmd = f"node - {shlex.quote(cmd)} {shlex.quote(repo_path)} {escaped_args} << 'EOF'\n{runner_code}\nEOF"
         res = system_execute(repo_path, sh_cmd, timeout=timeout, env=_clean_env())

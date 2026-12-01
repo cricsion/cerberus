@@ -8,14 +8,10 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 from typing import Any, TypedDict
 
+from cerberus import observability as _obs
 from cerberus.paths import canonical_repo
 from cerberus.progress import AgentRegistry, AgentState
 from cerberus.schemas import MERGE_PRIO, SEVERITY_ORDER, coerce_findings, safe_float, safe_int
-
-try:
-    from cerberus import observability as _obs
-except Exception:
-    _obs = None
 
 
 class Overwrite:
@@ -125,7 +121,7 @@ _SHEBANG_MAX_BYTES = 262_144
 
 def _is_shebang_script(path: Path) -> bool:
     try:
-        if path.suffix or path.stat().st_size > _SHEBANG_MAX_BYTES:
+        if path.suffix or not path.is_file() or path.stat().st_size > _SHEBANG_MAX_BYTES:
             return False
         with path.open("r", encoding="utf-8", errors="replace") as fh:
             first = fh.readline()
@@ -159,7 +155,7 @@ def _inventory_files(base: Path) -> list[str]:
         dirs[:] = kept_dirs
         for name in sorted(names):
             f = root_path / name
-            if f.is_symlink():
+            if f.is_symlink() or not f.is_file():
                 continue
             if not (f.suffix.lower() in _INVENTORY_EXTS
                     or f.name.lower().startswith("dockerfile")
@@ -1048,10 +1044,13 @@ def _fan_out_hunters(state: dict, max_workers: int,
             gated = _evidence_gate_findings(list(findings))
             if len(gated) != len(findings):
                 raise ValueError("gate/cardinality drift")
-            llm_items = [f for f, g in zip(findings, gated)
-                         if _route_finding(g)[0] == "llm"]
-            passthrough = [f for f, g in zip(findings, gated)
-                           if _route_finding(g)[0] != "llm"]
+            llm_items: list = []
+            passthrough: list = []
+            for f, g in zip(findings, gated):
+                if _route_finding(g)[0] == "llm":
+                    llm_items.append(f)
+                else:
+                    passthrough.append(f)
         except Exception:
             llm_items, passthrough = list(findings), []
         return llm_items, passthrough
@@ -1213,21 +1212,7 @@ def run_scan(repo: str,
         os.environ["TARGET_REPO"] = repo
         from cerberus.config import get_config, set_config
 
-        if cfg is None:
-            try:
-                cfg = get_config()
-            except Exception as cfg_err:
-                print(f"warning: config load failed ({type(cfg_err).__name__}: "
-                      f"{cfg_err}); continuing with packaged defaults",
-                      file=sys.stderr, flush=True)
-                logger.debug("config load failed; using defaults: %s", cfg_err)
-                try:
-                    cfg = set_config({})
-                except Exception as cfg_err2:
-                    logger.debug("defaults degrade failed: %s", cfg_err2)
-                    cfg = {}
-        else:
-            cfg = set_config(cfg)
+        cfg = get_config() if cfg is None else set_config(cfg)
         _sweep_orphan_sandboxes()
         state: dict[str, Any] = {"repo": repo, "cfg": cfg}
         if _obs is not None:
